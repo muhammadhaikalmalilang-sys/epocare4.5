@@ -58,6 +58,12 @@ import {
   Info,
   ArrowRight
 } from 'lucide-react';
+import {
+  fetchMonthFromSupabase,
+  syncMonthToSupabase,
+  upsertPatientToSupabase,
+  deletePatientFromSupabase,
+} from './services/supabaseSync';
 
 const isRemovedDemoNote = (note?: string): boolean => {
   if (!note) return false;
@@ -538,16 +544,51 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // Penarikan Data Otomatis dari Google Sheets saat pertama kali aplikasi dibuka / dimuat
+  const selectedMonthRef = useRef(selectedMonth);
+  useEffect(() => {
+    selectedMonthRef.current = selectedMonth;
+  }, [selectedMonth]);
+
+  // Penarikan Data Otomatis dari Supabase (prioritas utama) & Google Sheets saat pertama kali aplikasi dibuka
   useEffect(() => {
     let isCancelled = false;
     const url = spreadsheetConfig?.appsScriptUrl || DEFAULT_APPS_SCRIPT_URL;
 
-    // Jika data pasien lokal masih kosong, segera tarik otomatis dari Google Sheets
-    if (patients.length === 0 && url) {
-      setIsSyncing(true);
-      pullViaAppsScript(url, selectedMonth, true)
-        .then((imported) => {
+    const bootstrapData = async () => {
+      const supaRes = await fetchMonthFromSupabase(selectedMonth);
+      if (isCancelled) return;
+
+      if (supaRes?.configured && supaRes.schemaReady) {
+        if (supaRes.labScheduleMode) {
+          try {
+            localStorage.setItem('epocare_lab_schedule_mode_' + selectedMonth, supaRes.labScheduleMode);
+            localStorage.setItem('epocare_lab_schedule_mode', supaRes.labScheduleMode);
+          } catch (e) {}
+        }
+
+        if (supaRes.patients.length > 0) {
+          const unique = ensureUniquePatientIds(
+            supaRes.patients.filter((p) => !isSummaryOrHeaderRow(p.name, p.noRm) && !isDemoPatient(p))
+          );
+          setPatients(unique);
+          try {
+            localStorage.setItem('dialysis_patients_data_' + selectedMonth, JSON.stringify(unique));
+            localStorage.setItem('dialysis_patients_data', JSON.stringify(unique));
+          } catch (e) {}
+          return;
+        }
+
+        if (patients.length > 0) {
+          void syncMonthToSupabase(selectedMonth, patients, 'upsert');
+          return;
+        }
+      }
+
+      // Jika data pasien lokal & Supabase masih kosong, tarik otomatis dari Google Sheets
+      if (patients.length === 0 && url) {
+        setIsSyncing(true);
+        try {
+          const imported = await pullViaAppsScript(url, selectedMonth, true);
           if (!isCancelled && imported.length > 0) {
             const unique = ensureUniquePatientIds(imported);
             setPatients(unique);
@@ -555,21 +596,23 @@ export default function App() {
               localStorage.setItem('dialysis_patients_data_' + selectedMonth, JSON.stringify(unique));
               localStorage.setItem('dialysis_patients_data', JSON.stringify(unique));
             } catch (e) {}
+            void syncMonthToSupabase(selectedMonth, unique, 'replace');
             setToastNotification({
               type: 'success',
               message: `Berhasil memuat ${unique.length} data pasien dan alokasi dari Google Sheets!`,
             });
           }
-        })
-        .catch((err) => {
+        } catch (err) {
           console.warn('Auto-pull on mount failed:', err);
-        })
-        .finally(() => {
+        } finally {
           if (!isCancelled) {
             setIsSyncing(false);
           }
-        });
-    }
+        }
+      }
+    };
+
+    void bootstrapData();
 
     return () => {
       isCancelled = true;
@@ -641,6 +684,7 @@ export default function App() {
           localStorage.setItem('dialysis_patients_data_' + selectedMonth, JSON.stringify(uniqueImported));
           localStorage.setItem('dialysis_patients_data', JSON.stringify(uniqueImported));
         } catch (e) {}
+        void syncMonthToSupabase(selectedMonth, uniqueImported, 'replace');
         setToastNotification({
           type: 'success',
           message: `Berhasil mengimpor ${uniqueImported.length} pasien dari Google Sheet!`,
@@ -705,6 +749,7 @@ export default function App() {
           localStorage.setItem('dialysis_patients_data_' + selectedMonth, JSON.stringify(uniqueImported));
           localStorage.setItem('dialysis_patients_data', JSON.stringify(uniqueImported));
         } catch (e) {}
+        void syncMonthToSupabase(selectedMonth, uniqueImported, 'replace');
         handleSaveSpreadsheetConfig({
           ...(spreadsheetConfig || {}),
           spreadsheetId: spreadsheetConfig?.spreadsheetId || OFFICIAL_SPREADSHEET_ID,
@@ -796,6 +841,7 @@ export default function App() {
     if (imported.length > 0) {
       const uniqueImported = ensureUniquePatientIds(imported);
       setPatients(uniqueImported);
+      void syncMonthToSupabase(selectedMonth, uniqueImported, 'replace');
       setToastNotification({
         type: 'success',
         message: `Berhasil memuat ${uniqueImported.length} data pasien dari file CSV!`,
@@ -831,6 +877,16 @@ export default function App() {
         }));
 
         savedList = updated;
+        const savedTarget = updated.find((p) => {
+          const isMatch = p.id === editingPatient.id || (
+            Boolean(p.noRm && editingPatient.noRm) && 
+            p.noRm.toLowerCase().trim() === editingPatient.noRm.toLowerCase().trim()
+          );
+          return isMatch;
+        });
+        if (savedTarget) {
+          void upsertPatientToSupabase(selectedMonth, savedTarget, true);
+        }
 
         try {
           localStorage.setItem('dialysis_patients_data_' + selectedMonth, JSON.stringify(updated));
@@ -942,6 +998,8 @@ export default function App() {
         return updated;
       });
 
+      void upsertPatientToSupabase(selectedMonth, newPatient, false);
+
       // Pindahkan sheet tab aktif ke jadwal pasien baru agar langsung terlihat otomatis urut abjad
       if (newPatient.scheduleDay) {
         setActiveSheetTab(newPatient.scheduleDay);
@@ -997,6 +1055,27 @@ export default function App() {
       try {
         localStorage.setItem('dialysis_patients_data', JSON.stringify(savedForNewMonth));
       } catch (e) {}
+      void fetchMonthFromSupabase(newMonth).then((supaRes) => {
+        if (selectedMonthRef.current !== newMonth) return;
+        if (supaRes?.configured && supaRes.schemaReady) {
+          if (supaRes.labScheduleMode) {
+            try {
+              localStorage.setItem('epocare_lab_schedule_mode_' + newMonth, supaRes.labScheduleMode);
+              localStorage.setItem('epocare_lab_schedule_mode', supaRes.labScheduleMode);
+            } catch (e) {}
+          }
+          if (supaRes.patients.length > 0) {
+            const unique = ensureUniquePatientIds(supaRes.patients);
+            setPatients(unique);
+            try {
+              localStorage.setItem('dialysis_patients_data_' + newMonth, JSON.stringify(unique));
+              localStorage.setItem('dialysis_patients_data', JSON.stringify(unique));
+            } catch (e) {}
+          } else {
+            void syncMonthToSupabase(newMonth, savedForNewMonth!, 'upsert');
+          }
+        }
+      });
       return;
     }
 
@@ -1178,6 +1257,28 @@ export default function App() {
         localStorage.setItem('dialysis_patients_data', JSON.stringify(sortedGenerated));
       } catch (e) {}
 
+      void fetchMonthFromSupabase(newMonth).then((supaRes) => {
+        if (selectedMonthRef.current !== newMonth) return;
+        if (supaRes?.configured && supaRes.schemaReady) {
+          if (supaRes.labScheduleMode) {
+            try {
+              localStorage.setItem('epocare_lab_schedule_mode_' + newMonth, supaRes.labScheduleMode);
+              localStorage.setItem('epocare_lab_schedule_mode', supaRes.labScheduleMode);
+            } catch (e) {}
+          }
+          if (supaRes.patients.length > 0) {
+            const unique = ensureUniquePatientIds(supaRes.patients);
+            setPatients(unique);
+            try {
+              localStorage.setItem('dialysis_patients_data_' + newMonth, JSON.stringify(unique));
+              localStorage.setItem('dialysis_patients_data', JSON.stringify(unique));
+            } catch (e) {}
+          } else if (sortedGenerated.length > 0) {
+            void syncMonthToSupabase(newMonth, sortedGenerated, 'upsert', scope);
+          }
+        }
+      });
+
       return sortedGenerated;
     });
   };
@@ -1196,6 +1297,7 @@ export default function App() {
       remainingList = filtered;
       return filtered;
     });
+    void deletePatientFromSupabase(patientId, selectedMonth);
     setToastNotification({
       type: 'info',
       message: autoSyncEnabled
@@ -1251,12 +1353,14 @@ export default function App() {
           overallStatus = 'Berjalan';
         }
 
-        return {
+        const updatedPatientRecord: PatientRecord = {
           ...patient,
           weeks: updatedWeeks,
           overallStatus,
           updatedAt: new Date().toISOString(),
         };
+        void upsertPatientToSupabase(selectedMonth, updatedPatientRecord);
+        return updatedPatientRecord;
       });
       updatedList = next;
       return next;
@@ -1467,13 +1571,15 @@ export default function App() {
           }
         }
 
-        return {
+        const updatedPatientRecord: PatientRecord = {
           ...patient,
           dailyRecords: currentRecords,
           weeks: updatedWeeks,
           overallStatus,
           updatedAt: new Date().toISOString(),
         };
+        void upsertPatientToSupabase(selectedMonth, updatedPatientRecord);
+        return updatedPatientRecord;
       });
       updatedList = next;
       return next;
@@ -1541,11 +1647,13 @@ export default function App() {
           notes: `Sesi HD pengganti tukar hari dari tgl ${sourceDate}${notes ? `: ${notes}` : ''}`,
         };
 
-        return {
+        const updatedPatientRecord: PatientRecord = {
           ...patient,
           dailyRecords: currentRecords,
           updatedAt: new Date().toISOString(),
         };
+        void upsertPatientToSupabase(selectedMonth, updatedPatientRecord);
+        return updatedPatientRecord;
       });
       updatedList = next;
       return next;
@@ -1587,11 +1695,13 @@ export default function App() {
           }
         }
 
-        return {
+        const updatedPatientRecord: PatientRecord = {
           ...patient,
           dailyRecords: currentRecords,
           updatedAt: new Date().toISOString(),
         };
+        void upsertPatientToSupabase(selectedMonth, updatedPatientRecord);
+        return updatedPatientRecord;
       });
       updatedList = next;
       return next;
@@ -1874,6 +1984,7 @@ export default function App() {
           overallStatus: computedOverallStatus,
           updatedAt: new Date().toISOString(),
         };
+        void upsertPatientToSupabase(selectedMonth, updatedPat);
         return updatedPat;
       });
       updatedList = next;
@@ -1900,6 +2011,7 @@ export default function App() {
     const sanitizedNew = ensureUniquePatientIds(newPatients);
     if (mode === 'replace') {
       setPatients(sanitizedNew);
+      void syncMonthToSupabase(selectedMonth, sanitizedNew, 'replace');
       setToastNotification({
         type: 'success',
         message: `Berhasil mengganti seluruh data dengan ${sanitizedNew.length} pasien baru.`,
@@ -1918,6 +2030,7 @@ export default function App() {
       const remainingNew = Array.from(incomingRmMap.values());
       const combined = ensureUniquePatientIds([...remainingNew, ...updatedExisting]);
       setPatients(combined);
+      void syncMonthToSupabase(selectedMonth, combined, 'upsert');
       setToastNotification({
         type: 'success',
         message: `Berhasil memasukkan ${sanitizedNew.length} pasien (${remainingNew.length} pasien baru, ${sanitizedNew.length - remainingNew.length} data diperbarui).`,
@@ -2066,6 +2179,7 @@ export default function App() {
           localStorage.setItem('dialysis_patients_data_' + effectiveMonth, JSON.stringify(updated));
           localStorage.setItem('dialysis_patients_data', JSON.stringify(updated));
         } catch (e) {}
+        void syncMonthToSupabase(effectiveMonth, updated, 'upsert', !isSingle ? effectiveScope : undefined);
         return updated;
       });
     } else {
@@ -2075,6 +2189,7 @@ export default function App() {
         const updated = (existing as PatientRecord[]).map(updatePatientItem);
         finalHbUpdatedList = updated;
         localStorage.setItem('dialysis_patients_data_' + effectiveMonth, JSON.stringify(updated));
+        void syncMonthToSupabase(effectiveMonth, updated, 'upsert', !isSingle ? effectiveScope : undefined);
       } catch (e) {}
     }
 
@@ -2135,6 +2250,7 @@ export default function App() {
       } catch (e) {
         console.error('Error saving lab schedules to storage:', e);
       }
+      void syncMonthToSupabase(selectedMonth, updated, 'upsert');
 
       return updated;
     });
@@ -2241,6 +2357,8 @@ export default function App() {
     } catch (e) {
       console.error('Error saving target month data:', e);
     }
+
+    void syncMonthToSupabase(effectiveTargetMonth, targetMonthPatients, 'upsert', effectiveScope);
 
     if (selectedMonth === effectiveTargetMonth) {
       setPatients(targetMonthPatients);
