@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   X, 
   FlaskConical, 
@@ -12,9 +12,7 @@ import {
   ChevronDown, 
   ChevronLeft, 
   ChevronRight, 
-  FileSpreadsheet, 
   Download, 
-  Share2, 
   CalendarDays, 
   TableProperties,
   Users
@@ -38,12 +36,15 @@ import {
   getTodayDayName
 } from '../services/googleSheets';
 import { exportToExcel } from '../services/excelExport';
+import { fetchMonthFromSupabase, saveMonthlySettingToSupabase } from '../services/supabaseSync';
 
 interface LabScheduleModalProps {
   isOpen: boolean;
   onClose: () => void;
   patients: PatientRecord[];
   selectedMonth: string;
+  monthScheduleModes?: Record<string, LabScheduleScope>;
+  onModeChange?: (month: string, mode: LabScheduleScope) => void;
   onMonthChange?: (month: string) => void;
   onSaveLabSchedules: (
     updatedSchedules: { 
@@ -56,12 +57,11 @@ interface LabScheduleModalProps {
     scope?: LabScheduleScope,
     targetMonth?: string
   ) => void;
-  onSyncToSheets?: (scope?: LabScheduleScope) => void;
-  isSyncing?: boolean;
 }
 
 const LAB_TEST_OPTIONS: LabTestType[] = [
   'Rutin Hb (Evaluasi EPO)',
+  'Cek Hb Pilihan (Hb ≤ 8.9)',
 ];
 
 const LAB_STATUS_OPTIONS: LabScheduleStatus[] = ['Terjadwal', 'Tidak Ada Jadwal', 'Selesai', 'Ditunda'];
@@ -71,10 +71,10 @@ export const LabScheduleModal: React.FC<LabScheduleModalProps> = ({
   onClose,
   patients,
   selectedMonth,
+  monthScheduleModes,
+  onModeChange,
   onMonthChange,
   onSaveLabSchedules,
-  onSyncToSheets,
-  isSyncing = false,
 }) => {
   // Pilihan Bulan Aktif di dalam Modal
   const [activeMonth, setActiveMonth] = useState<string>(selectedMonth);
@@ -159,89 +159,139 @@ export const LabScheduleModal: React.FC<LabScheduleModalProps> = ({
     handleMonthChange(realCurrentMonthStr);
   };
 
-  // Cakupan Mode Penjadwalan Lab: 'PILIHAN' (Hb < 9.0) atau 'SELURUH' (Semua Pasien)
+  const userToggledScopeRef = useRef(false);
+
+  // Cakupan Mode Penjadwalan Lab: 'PILIHAN' (Hb <= 8.9) atau 'SELURUH' (Semua Pasien)
   const [scheduleScope, setScheduleScope] = useState<LabScheduleScope>(() => {
-    try {
-      const stored = localStorage.getItem('epocare_lab_schedule_mode');
-      if (stored === 'SELURUH' || stored === 'PILIHAN') return stored;
-    } catch (e) {}
-    return 'PILIHAN';
+    const initialTargetMonth = getNextYearMonth(selectedMonth);
+    return monthScheduleModes?.[initialTargetMonth] || 'PILIHAN';
   });
 
-  // Initialize data on modal open or month change
-  useEffect(() => {
-    if (isOpen) {
-      // Selalu otomatis tampilkan jadwal hari aktif saat modal dibuka
-      setScheduleFilter(getActiveHDDaySchedule());
-
-      let currentScope: LabScheduleScope = 'PILIHAN';
-      try {
-        const stored = localStorage.getItem('epocare_lab_schedule_mode');
-        if (stored === 'SELURUH' || stored === 'PILIHAN') {
-          currentScope = stored;
-        } else {
-          const hasScheduledHigh = patients.some(
-            (p) => p.labSchedule?.status === 'Terjadwal' && !isSelectiveHbCandidate(p)
-          );
-          currentScope = hasScheduledHigh ? 'SELURUH' : 'PILIHAN';
-        }
-      } catch (e) {}
-      setScheduleScope(currentScope);
-
-      const initial: Record<string, LabSchedule> = {};
-      const initialPrev: Record<string, string> = {};
-      const targetScheduleMonth = getNextYearMonth(activeMonth);
-
-      patients.forEach((p) => {
-        const firstHDDateNextMonth = getFirstHDDateOfMonth(targetScheduleMonth, p.scheduleDay, p.singleDay, p.hdFrequency, p.lastHdDate).dateString;
-        
-        // Cek kandidat Cek Hb Pilihan: Hb acuan < 9.0 atau flag
-        const isCandidate = isSelectiveHbCandidate(p);
-        const defaultTest: LabTestType = isCandidate ? 'Cek Hb Pilihan (Hb ≤ 8.9)' : 'Rutin Hb (Evaluasi EPO)';
-
-        // Inisialisasi nilai Hb acuan (terakhir dari bulan berjalan)
-        const prevHbVal = p.hbValue > 0 
-          ? String(p.hbValue) 
-          : (p.prevHbValue !== undefined ? String(p.prevHbValue) : '');
-        initialPrev[p.id] = prevHbVal;
-
-        let scheduledDate = p.labSchedule?.scheduledDate;
-        let existingStatus = p.labSchedule?.status;
-
-        // Tentukan status default berdasarkan mode aktif
-        if (!existingStatus) {
-          if (currentScope === 'PILIHAN') {
-            existingStatus = isCandidate ? 'Terjadwal' : 'Tidak Ada Jadwal';
-          } else {
-            existingStatus = 'Terjadwal';
-          }
-        }
-
-        if (existingStatus === 'Tidak Ada Jadwal') {
-          scheduledDate = '';
-        } else {
-          // Otomatis selalu sesuaikan dengan jadwal HD rutin sesi pertama bulan selanjutnya
-          scheduledDate = firstHDDateNextMonth;
-        }
-
-        let existingTest = p.labSchedule?.testType;
-        if (!isCandidate && existingTest && existingTest.includes('Pilihan')) {
-          existingTest = 'Rutin Hb (Evaluasi EPO)';
-        }
-
-        initial[p.id] = {
-          scheduledDate,
-          testType: existingTest || defaultTest,
-          status: existingStatus,
-          notes: p.labSchedule?.notes || (isCandidate ? '⭐ Cek Hb Pilihan: Evaluasi anemia (Hb acuan < 9.0 g/dL)' : ''),
-          isSelectiveHb: isCandidate,
-          selectiveReason: isCandidate ? 'Nilai Hb acuan < 9.0 mg/dL' : undefined,
-        };
+  // Helper membangun jadwal awal targetScheduleMonth berdasarkan scope & data bulan target (jika ada)
+  const buildScheduleStateForTargetMonth = (
+    targetScheduleMonth: string,
+    resolvedScope: LabScheduleScope,
+    targetPatients?: PatientRecord[]
+  ) => {
+    const initial: Record<string, LabSchedule> = {};
+    const initialPrev: Record<string, string> = {};
+    const targetMap = new Map<string, PatientRecord>();
+    if (Array.isArray(targetPatients)) {
+      targetPatients.forEach((tp) => {
+        if (tp.id) targetMap.set(tp.id, tp);
+        if (tp.noRm) targetMap.set(tp.noRm.toLowerCase().trim(), tp);
       });
-
-      setScheduleData(initial);
-      setPrevHbMap(initialPrev);
     }
+
+    patients.forEach((p) => {
+      const firstHDDateNextMonth = getFirstHDDateOfMonth(
+        targetScheduleMonth,
+        p.scheduleDay,
+        p.singleDay,
+        p.hdFrequency,
+        p.lastHdDate
+      ).dateString;
+
+      const isCandidate = isSelectiveHbCandidate(p);
+      const defaultTest: LabTestType = isCandidate ? 'Cek Hb Pilihan (Hb ≤ 8.9)' : 'Rutin Hb (Evaluasi EPO)';
+
+      const prevHbVal = p.hbValue > 0
+        ? String(p.hbValue)
+        : (p.prevHbValue !== undefined ? String(p.prevHbValue) : '');
+      initialPrev[p.id] = prevHbVal;
+
+      const targetMatch = targetMap.get(p.id) || (p.noRm ? targetMap.get(p.noRm.toLowerCase().trim()) : undefined);
+      const targetSched = targetMatch?.labSchedule;
+
+      let existingStatus: LabScheduleStatus;
+      if (targetSched?.status) {
+        existingStatus = targetSched.status;
+      } else if (resolvedScope === 'PILIHAN') {
+        existingStatus = isCandidate ? 'Terjadwal' : 'Tidak Ada Jadwal';
+      } else {
+        existingStatus = 'Terjadwal';
+      }
+
+      const scheduledDate = existingStatus === 'Tidak Ada Jadwal'
+        ? ''
+        : (targetSched?.scheduledDate || firstHDDateNextMonth);
+
+      let existingTest = targetSched?.testType;
+      if (isCandidate) {
+        existingTest = 'Cek Hb Pilihan (Hb ≤ 8.9)';
+      } else if (!existingTest || existingTest.includes('Pilihan')) {
+        existingTest = 'Rutin Hb (Evaluasi EPO)';
+      }
+
+      initial[p.id] = {
+        scheduledDate,
+        testType: existingTest || defaultTest,
+        status: existingStatus,
+        notes: targetSched?.notes || (isCandidate ? '⭐ Cek Hb Pilihan: Evaluasi anemia (Hb acuan ≤ 8.9 g/dL)' : ''),
+        isSelectiveHb: isCandidate,
+        selectiveReason: isCandidate ? 'Nilai Hb acuan ≤ 8.9 g/dL' : undefined,
+      };
+    });
+
+    return { initial, initialPrev };
+  };
+
+  // Initialize data on modal open or month change (100% Supabase)
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    userToggledScopeRef.current = false;
+
+    // Selalu otomatis tampilkan jadwal hari aktif saat modal dibuka
+    setScheduleFilter(getActiveHDDaySchedule());
+
+    const targetScheduleMonth = getNextYearMonth(activeMonth);
+    const initialScope: LabScheduleScope = monthScheduleModes?.[targetScheduleMonth] || 'PILIHAN';
+    setScheduleScope(initialScope);
+
+    const { initial, initialPrev } = buildScheduleStateForTargetMonth(
+      targetScheduleMonth,
+      initialScope
+    );
+    setScheduleData(initial);
+    setPrevHbMap(initialPrev);
+
+    // Ambil mode & data bulan target langsung dari Supabase
+    void fetchMonthFromSupabase(targetScheduleMonth).then((supaRes) => {
+      if (cancelled || userToggledScopeRef.current || !supaRes?.configured || !supaRes.schemaReady) return;
+      const supaMode = supaRes.labScheduleMode;
+      const supaPatients = supaRes.patients.length > 0 ? supaRes.patients : undefined;
+
+      if (supaMode === 'SELURUH' || supaMode === 'PILIHAN') {
+        onModeChange?.(targetScheduleMonth, supaMode);
+        setScheduleScope(supaMode);
+        const nextState = buildScheduleStateForTargetMonth(
+          targetScheduleMonth,
+          supaMode,
+          supaPatients
+        );
+        setScheduleData(nextState.initial);
+        setPrevHbMap(nextState.initialPrev);
+      } else if (supaPatients) {
+        const hasScheduledHigh = supaPatients.some(
+          (tp) => tp.labSchedule?.status === 'Terjadwal' && !isSelectiveHbCandidate(tp)
+        );
+        const derivedScope: LabScheduleScope = hasScheduledHigh ? 'SELURUH' : 'PILIHAN';
+        onModeChange?.(targetScheduleMonth, derivedScope);
+        setScheduleScope(derivedScope);
+        const nextState = buildScheduleStateForTargetMonth(
+          targetScheduleMonth,
+          derivedScope,
+          supaPatients
+        );
+        setScheduleData(nextState.initial);
+        setPrevHbMap(nextState.initialPrev);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, patients, activeMonth]);
 
   if (!isOpen) return null;
@@ -317,14 +367,13 @@ export const LabScheduleModal: React.FC<LabScheduleModalProps> = ({
     return matchesSearch && matchesSchedule && matchesShift && matchesStatus && matchesCategory;
   });
 
-  // 1. Jadwalkan Cek HB Pilihan (Khusus Pasien dengan Hb Bulan Sebelumnya < 9,0 mg/dl)
+  // 1. Jadwalkan Cek HB Pilihan (Khusus Pasien dengan Hb Bulan Sebelumnya <= 8.9 g/dL)
   const handleSelectScopePilihan = () => {
+    userToggledScopeRef.current = true;
     const targetScheduleMonth = getNextYearMonth(activeMonth);
     setScheduleScope('PILIHAN');
-    try {
-      localStorage.setItem('epocare_lab_schedule_mode', 'PILIHAN');
-      localStorage.setItem('epocare_lab_schedule_mode_' + targetScheduleMonth, 'PILIHAN');
-    } catch (e) {}
+    onModeChange?.(targetScheduleMonth, 'PILIHAN');
+    void saveMonthlySettingToSupabase(targetScheduleMonth, 'PILIHAN');
 
     const updated = { ...scheduleData };
 
@@ -334,16 +383,16 @@ export const LabScheduleModal: React.FC<LabScheduleModalProps> = ({
       const prevVal = rawPrev ? rawPrev : (p.hbValue > 0 ? p.hbValue.toFixed(1) : (p.prevHbValue ? p.prevHbValue.toFixed(1) : undefined));
 
       if (isCand) {
-        // Pasien Hb < 9.0: Dijadwalkan pada sesi HD pertama bulan depan
+        // Pasien Hb <= 8.9: Dijadwalkan pada sesi HD pertama bulan depan
         const firstDate = getFirstHDDateOfMonth(targetScheduleMonth, p.scheduleDay, p.singleDay, p.hdFrequency, p.lastHdDate).dateString;
         updated[p.id] = {
           ...(updated[p.id] || {}),
           scheduledDate: firstDate,
-          testType: 'Rutin Hb (Evaluasi EPO)',
+          testType: 'Cek Hb Pilihan (Hb ≤ 8.9)',
           status: 'Terjadwal',
-          notes: `⭐ Cek Hb Pilihan: Evaluasi anemia (Hb acuan ${prevVal || '< 9.0'} g/dL)`,
+          notes: `⭐ Cek Hb Pilihan: Evaluasi anemia (Hb acuan ${prevVal || '≤ 8.9'} g/dL)`,
           isSelectiveHb: true,
-          selectiveReason: `Nilai Hb acuan < 9.0 mg/dL (${prevVal || '< 9.0'})`,
+          selectiveReason: `Nilai Hb acuan ≤ 8.9 g/dL (${prevVal || '≤ 8.9'})`,
         };
       } else {
         // Pasien Hb >= 9.0: Tidak dijadwalkan
@@ -365,12 +414,11 @@ export const LabScheduleModal: React.FC<LabScheduleModalProps> = ({
 
   // 2. Jadwalkan Cek HB Seluruh Pasien (Seluruh Pasien Hemodialisa)
   const handleSelectScopeSeluruh = () => {
+    userToggledScopeRef.current = true;
     const targetScheduleMonth = getNextYearMonth(activeMonth);
     setScheduleScope('SELURUH');
-    try {
-      localStorage.setItem('epocare_lab_schedule_mode', 'SELURUH');
-      localStorage.setItem('epocare_lab_schedule_mode_' + targetScheduleMonth, 'SELURUH');
-    } catch (e) {}
+    onModeChange?.(targetScheduleMonth, 'SELURUH');
+    void saveMonthlySettingToSupabase(targetScheduleMonth, 'SELURUH');
 
     const updated = { ...scheduleData };
 
@@ -383,13 +431,13 @@ export const LabScheduleModal: React.FC<LabScheduleModalProps> = ({
       updated[p.id] = {
         ...(updated[p.id] || {}),
         scheduledDate: firstDate,
-        testType: 'Rutin Hb (Evaluasi EPO)',
+        testType: isCand ? 'Cek Hb Pilihan (Hb ≤ 8.9)' : 'Rutin Hb (Evaluasi EPO)',
         status: 'Terjadwal',
         notes: isCand 
-          ? `⭐ Cek Hb Pilihan: Evaluasi anemia (Hb acuan ${prevVal || '< 9.0'} g/dL)`
+          ? `⭐ Cek Hb Pilihan: Evaluasi anemia (Hb acuan ${prevVal || '≤ 8.9'} g/dL)`
           : `Evaluasi rutin awal bulan`,
         isSelectiveHb: isCand,
-        selectiveReason: isCand ? `Nilai Hb acuan < 9.0 mg/dL (${prevVal || '< 9.0'})` : undefined,
+        selectiveReason: isCand ? `Nilai Hb acuan ≤ 8.9 g/dL (${prevVal || '≤ 8.9'})` : undefined,
       };
     });
 
@@ -409,7 +457,7 @@ export const LabScheduleModal: React.FC<LabScheduleModalProps> = ({
       const isSelective = (finalPrev !== undefined && Number(finalPrev.toFixed(1)) < 9.0) ||
         (finalPrev === undefined && patientObj ? isCandidatePatient(patientObj) : false);
 
-      const effectiveTestType: LabTestType = 'Rutin Hb (Evaluasi EPO)';
+      const effectiveTestType: LabTestType = isSelective ? 'Cek Hb Pilihan (Hb ≤ 8.9)' : 'Rutin Hb (Evaluasi EPO)';
 
       return {
         id,
@@ -417,18 +465,14 @@ export const LabScheduleModal: React.FC<LabScheduleModalProps> = ({
           ...labSchedule,
           testType: effectiveTestType,
           isSelectiveHb: isSelective,
-          selectiveReason: isSelective ? 'Nilai Hb acuan < 9.0 mg/dL' : undefined,
+          selectiveReason: isSelective ? 'Nilai Hb acuan ≤ 8.9 g/dL' : undefined,
         },
         prevHbValue: finalPrev,
         isSelectiveHb: isSelective,
       };
     });
 
-    try {
-      localStorage.setItem('epocare_lab_schedule_mode', scheduleScope);
-      localStorage.setItem('epocare_lab_schedule_mode_' + targetScheduleMonth, scheduleScope);
-    } catch (e) {}
-
+    onModeChange?.(targetScheduleMonth, scheduleScope);
     onSaveLabSchedules(updates, scheduleScope, targetScheduleMonth);
     onClose();
   };
@@ -458,7 +502,7 @@ export const LabScheduleModal: React.FC<LabScheduleModalProps> = ({
         ...sched,
         testType: testType as LabTestType,
         isSelectiveHb: isPilihan,
-        selectiveReason: isPilihan ? `Nilai Hb sebelumnya ${finalPrev ? finalPrev.toFixed(1) : '< 9.0'} mg/dL` : undefined,
+        selectiveReason: isPilihan ? `Nilai Hb sebelumnya ${finalPrev ? finalPrev.toFixed(1) : '≤ 8.9'} g/dL` : undefined,
       } : p.labSchedule,
     };
   });
@@ -480,15 +524,6 @@ export const LabScheduleModal: React.FC<LabScheduleModalProps> = ({
     });
   };
 
-  const handleSaveAndSync = () => {
-    handleSave();
-    if (onSyncToSheets) {
-      setTimeout(() => {
-        onSyncToSheets(scheduleScope);
-      }, 150);
-    }
-  };
-
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
       <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-6xl w-full shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[94vh]">
@@ -506,21 +541,21 @@ export const LabScheduleModal: React.FC<LabScheduleModalProps> = ({
                 </h3>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-200 border border-amber-400/30 flex items-center gap-1">
                   <Sparkles className="w-3 h-3 text-amber-300" />
-                  <span>Target: {nextMonthName}</span>
+                  <span>Target Jadwal: {nextMonthName}</span>
                 </span>
               </div>
               <p className="text-[11px] text-indigo-200/80 mt-0.5">
-                Rencana tanggal sampling darah Cek Hb bulan selanjutnya & otomatisasi pasien Cek Hb Pilihan (≤ 8.9 mg/dL)
+                Rencana tanggal sampling darah Cek Hb bulan selanjutnya & otomatisasi pasien Cek Hb Pilihan (Hb acuan ≤ 8.9 g/dL)
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            {/* Pemilihan Periode Bulan di Header Modal */}
+            {/* Pemilihan Bulan Acuan Hb di Header Modal */}
             <div className="flex items-center gap-1 bg-white/10 hover:bg-white/15 border border-rose-400/30 rounded-lg p-0.5 shadow-2xs backdrop-blur-xs text-xs text-white">
               <span className="text-[11px] font-semibold text-rose-200 pl-1.5 hidden sm:inline flex items-center gap-1">
                 <Calendar className="w-3.5 h-3.5 text-rose-300" />
-                <span>Pilih Bulan:</span>
+                <span>Acuan Hb Bulan:</span>
               </span>
               <button
                 type="button"
@@ -612,18 +647,6 @@ export const LabScheduleModal: React.FC<LabScheduleModalProps> = ({
               <Download className="w-3.5 h-3.5" />
               <span>Unduh Excel</span>
             </button>
-            {onSyncToSheets && (
-              <button
-                type="button"
-                onClick={handleSaveAndSync}
-                disabled={isSyncing}
-                className="h-7.5 px-3 rounded-lg text-xs font-bold bg-rose-700 hover:bg-rose-800 text-white shadow-xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                title="Simpan dan sinkronisasikan lembar MATRIK CEK HB ke Google Sheets"
-              >
-                <Share2 className="w-3.5 h-3.5" />
-                <span>{isSyncing ? 'Menyinkronkan...' : 'Kirim ke Google Sheets'}</span>
-              </button>
-            )}
           </div>
         </div>
 
@@ -651,7 +674,7 @@ export const LabScheduleModal: React.FC<LabScheduleModalProps> = ({
                 </div>
                 <p className="text-[11px] text-slate-300/90 mt-0.5">
                   {scheduleScope === 'PILIHAN'
-                    ? 'Hanya menjadwalkan pasien yang Hb bulan sebelumnya < 9,0 mg/dl pada sesi HD pertama bulan depan. Matrik Cek HB di Google Sheet hanya memunculkan pasien-pasien ini.'
+                    ? 'Hanya menjadwalkan pasien yang Hb bulan sebelumnya ≤ 8.9 g/dL pada sesi HD pertama bulan depan (Hb ≥ 9.0 g/dL tidak masuk Cek HB Pilihan).'
                     : 'Menjadwalkan seluruh pasien HD pada sesi HD pertama bulan depan untuk masing-masing pasien.'}
                 </p>
               </div>
@@ -667,10 +690,10 @@ export const LabScheduleModal: React.FC<LabScheduleModalProps> = ({
                     ? 'bg-amber-500 text-slate-950 border-amber-300 ring-2 ring-amber-400/40 font-extrabold shadow-md'
                     : 'bg-white/10 hover:bg-white/15 text-slate-200 border-white/10'
                 }`}
-                title="Hanya menjadwalkan pasien dengan Hb bulan sebelumnya < 9,0 mg/dl pada sesi HD pertama bulan depan"
+                title="Hanya menjadwalkan pasien dengan Hb bulan sebelumnya ≤ 8.9 g/dL pada sesi HD pertama bulan depan"
               >
                 <Sparkles className={`w-3.5 h-3.5 ${scheduleScope === 'PILIHAN' ? 'text-slate-950' : 'text-amber-300'}`} />
-                <span>1. Cek HB Pilihan (Hb &lt; 9,0)</span>
+                <span>1. Cek HB Pilihan (Hb ≤ 8.9)</span>
                 <span className={`px-1.5 py-0.2 rounded-md text-[10px] font-bold ${
                   scheduleScope === 'PILIHAN' ? 'bg-black/20 text-slate-950' : 'bg-amber-500/20 text-amber-200'
                 }`}>
@@ -763,12 +786,12 @@ export const LabScheduleModal: React.FC<LabScheduleModalProps> = ({
                         ? 'bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-950/80 dark:text-amber-200'
                         : 'bg-indigo-100 text-indigo-900 border-indigo-300 dark:bg-indigo-950/80 dark:text-indigo-200'
                     }`}>
-                      {scheduleScope === 'PILIHAN' ? '⭐ Mode Cek HB Pilihan (Hb < 9.0)' : '👥 Mode Cek HB Seluruh Pasien'}
+                      {scheduleScope === 'PILIHAN' ? '⭐ Mode Cek HB Pilihan (Hb ≤ 8.9)' : '👥 Mode Cek HB Seluruh Pasien'}
                     </span>
                   </div>
                   <p className="text-[11px] text-blue-800 dark:text-blue-300 mt-0.5">
                     {scheduleScope === 'PILIHAN'
-                      ? 'Hanya menjadwalkan dan memunculkan pasien dengan Hb bulan sebelumnya < 9,0 mg/dl pada sesi HD pertama bulan depan.'
+                      ? 'Hanya menjadwalkan dan memunculkan pasien dengan Hb bulan sebelumnya ≤ 8.9 g/dL pada sesi HD pertama bulan depan.'
                       : 'Menjadwalkan dan memunculkan seluruh pasien hemodialisa pada sesi HD pertama bulan depan.'}
                   </p>
                 </div>
@@ -841,7 +864,7 @@ export const LabScheduleModal: React.FC<LabScheduleModalProps> = ({
                     Pratinjau Lembar JADWAL_CEK_HB (14 Kolom)
                   </h4>
                   <p className="text-[11px] text-purple-800 dark:text-purple-300">
-                    Daftar lengkap registrasi sampling lab untuk Google Sheets.
+                    Daftar lengkap registrasi sampling lab bulan depan dari database Supabase.
                   </p>
                 </div>
                 <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-purple-100 dark:bg-purple-900 text-purple-800 dark:text-purple-200">
@@ -1025,11 +1048,15 @@ export const LabScheduleModal: React.FC<LabScheduleModalProps> = ({
                         {/* Jenis Pemeriksaan Lab */}
                         <td className="py-2 px-2.5">
                           <select
-                            value="Rutin Hb (Evaluasi EPO)"
+                            value={isSelective ? 'Cek Hb Pilihan (Hb ≤ 8.9)' : (sched.testType && !sched.testType.includes('Pilihan') ? sched.testType : 'Rutin Hb (Evaluasi EPO)')}
                             onChange={(e) => handleFieldChange(patient.id, 'testType', e.target.value as LabTestType)}
                             className="h-8 w-full px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs font-semibold focus:outline-hidden"
                           >
-                            <option value="Rutin Hb (Evaluasi EPO)">Rutin Hb (Evaluasi EPO)</option>
+                            {LAB_TEST_OPTIONS.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
                           </select>
                         </td>
 

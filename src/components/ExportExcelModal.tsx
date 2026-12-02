@@ -12,7 +12,7 @@ import {
   Droplet,
   Check
 } from 'lucide-react';
-import { PatientRecord, HDDaySchedule } from '../types/dialysis';
+import { PatientRecord, HDDaySchedule, LabScheduleScope } from '../types/dialysis';
 import { exportDialysisToExcel } from '../services/excelExport';
 
 interface ExportExcelModalProps {
@@ -22,6 +22,7 @@ interface ExportExcelModalProps {
   selectedMonth: string;
   onMonthChange?: (month: string) => void;
   initialSchedule?: HDDaySchedule | 'ALL';
+  activeMonthMode?: LabScheduleScope;
 }
 
 export const ExportExcelModal: React.FC<ExportExcelModalProps> = ({
@@ -31,6 +32,7 @@ export const ExportExcelModal: React.FC<ExportExcelModalProps> = ({
   selectedMonth,
   onMonthChange,
   initialSchedule = 'ALL',
+  activeMonthMode,
 }) => {
   const [targetSchedule, setTargetSchedule] = useState<HDDaySchedule | 'ALL'>(initialSchedule);
   const [includeSummaryTab, setIncludeSummaryTab] = useState(true);
@@ -59,6 +61,7 @@ export const ExportExcelModal: React.FC<ExportExcelModalProps> = ({
         period: selectedMonth,
         targetSchedule,
         includeSummaryTab,
+        labScheduleMode: activeMonthMode,
       });
       setDownloadSuccess(result.fileName);
       setTimeout(() => {

@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import { PatientRecord, HDDaySchedule } from '../types/dialysis';
+import { PatientRecord, HDDaySchedule, LabScheduleScope } from '../types/dialysis';
 import { buildScheduleMatrixTable, buildYearlySummaryTable, buildNextMonthCalendarMatrix, buildDeceasedPatientsTable, getMonthDaysInfo, SCHEDULE_SHEETS } from './googleSheets';
 import { getEffectivePatientHb, getEffectivePatientRecommendation } from './clinicalRules';
 
@@ -7,6 +7,7 @@ export interface ExcelExportOptions {
   period: string; // e.g. "2026-09"
   targetSchedule?: HDDaySchedule | 'ALL';
   includeSummaryTab?: boolean;
+  labScheduleMode?: LabScheduleScope;
 }
 
 /**
@@ -46,7 +47,7 @@ function calculateColumnWidths(data: string[][]): { wch: number }[] {
 /**
  * Membangun Sheet Ringkasan Konsolidasi Seluruh Pasien
  */
-function buildConsolidatedSummaryTable(patients: PatientRecord[], period: string): string[][] {
+function buildConsolidatedSummaryTable(patients: PatientRecord[], period: string, labScheduleMode?: LabScheduleScope): string[][] {
   const [yearStr, monthStr] = period.split('-');
   const dateObj = new Date(parseInt(yearStr, 10) || 2026, (parseInt(monthStr, 10) || 9) - 1, 1);
   const monthName = dateObj.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
@@ -107,8 +108,8 @@ function buildConsolidatedSummaryTable(patients: PatientRecord[], period: string
   });
 
   sortedPatients.forEach((patient, idx) => {
-    const reco = getEffectivePatientRecommendation(patient, period);
-    const effectiveHb = getEffectivePatientHb(patient, period);
+    const reco = getEffectivePatientRecommendation(patient, period, labScheduleMode);
+    const effectiveHb = getEffectivePatientHb(patient, period, labScheduleMode);
     const targetEpo = reco.totalEpoVials || 0;
     
     // Hitung realisasi dari dailyRecords atau weeks
@@ -190,7 +191,7 @@ export function exportDialysisToExcel(
   patients: PatientRecord[],
   options: ExcelExportOptions
 ): { fileName: string; sheetCount: number } {
-  const { period, targetSchedule = 'ALL', includeSummaryTab = true } = options;
+  const { period, targetSchedule = 'ALL', includeSummaryTab = true, labScheduleMode } = options;
   const [yearStr, monthStr] = period.split('-');
   const dateObj = new Date(parseInt(yearStr, 10) || 2026, (parseInt(monthStr, 10) || 9) - 1, 1);
   const monthName = dateObj.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
@@ -230,7 +231,7 @@ export function exportDialysisToExcel(
       ? patients
       : patients.filter(p => p.scheduleDay === targetSchedule);
 
-    const summaryRows = buildConsolidatedSummaryTable(filteredPatients, period);
+    const summaryRows = buildConsolidatedSummaryTable(filteredPatients, period, labScheduleMode);
     const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows);
 
     // Atur lebar kolom untuk sheet ringkasan
@@ -286,7 +287,7 @@ export function exportDialysisToExcel(
     sheetCount++;
 
     // 4. Tambahkan Tab MATRIK CEK HB (Matriks 6 Hari Sesi Pertama HD)
-    const matRows = buildNextMonthCalendarMatrix(patients, period);
+    const matRows = buildNextMonthCalendarMatrix(patients, period, labScheduleMode);
     const wsMat = XLSX.utils.aoa_to_sheet(matRows);
     wsMat['!cols'] = new Array(matRows[0]?.length || 6).fill({ wch: 30 });
     wsMat['!freeze'] = {

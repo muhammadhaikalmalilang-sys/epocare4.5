@@ -13,7 +13,7 @@ import { ClinicalRecommendation, PatientRecord, WeekScheduleItem, HDFrequency, i
 export function calculateClinicalRecommendation(hbValue: number, hdFrequency?: HDFrequency): ClinicalRecommendation {
   const hb = Number(hbValue);
 
-  // 0. Jika belum mengetahui hasil HB (HB belum diinputkan / tidak ada data pada Google Sheet) maka nilai HB: 0
+  // 0. Jika belum mengetahui hasil HB (HB belum diinputkan / tidak ada data di Supabase) maka nilai HB: 0
   if (isNaN(hb) || hb === 0 || hb <= 0) {
     return {
       category: 'MENUNGGU_HASIL_LAB',
@@ -172,22 +172,9 @@ export function getEffectivePatientHb(
   targetMonth?: string,
   scopeOverride?: 'PILIHAN' | 'SELURUH'
 ): number {
-  const currentMonth = targetMonth || patient.monthPeriod || '';
-
-  // Dapatkan mode sesi pemeriksaan untuk bulan terkait
-  let effectiveScope: 'PILIHAN' | 'SELURUH' = scopeOverride || 'PILIHAN';
-  if (!scopeOverride && typeof window !== 'undefined') {
-    try {
-      const stored = currentMonth 
-        ? (localStorage.getItem(`epocare_lab_schedule_mode_${currentMonth}`) || localStorage.getItem('epocare_lab_schedule_mode')) 
-        : localStorage.getItem('epocare_lab_schedule_mode');
-      if (stored === 'SELURUH' || stored === 'PILIHAN') {
-        effectiveScope = stored;
-      }
-    } catch (e) {
-      // ignore
-    }
-  }
+  // Nilai Hb langsung berasal dari record bulan berjalan di Supabase
+  void targetMonth;
+  void scopeOverride;
 
   // 1. Jika pasien memiliki nilai hbValue riil yang valid (> 0), prioritaskan nilai Hb aktif terbaru pasien
   if (typeof patient.hbValue === 'number' && patient.hbValue > 0) {
@@ -228,18 +215,7 @@ export function getEffectivePatientRecommendation(
     return calculateClinicalRecommendation(effHb, patient.hdFrequency);
   }
 
-  const currentMonth = targetMonth || patient.monthPeriod || '';
-  let effectiveScope: 'PILIHAN' | 'SELURUH' = scopeOverride || 'PILIHAN';
-  if (!scopeOverride && currentMonth) {
-    try {
-      const stored = localStorage.getItem(`epocare_lab_schedule_mode_${currentMonth}`) || localStorage.getItem('epocare_lab_schedule_mode');
-      if (stored === 'SELURUH' || stored === 'PILIHAN') {
-        effectiveScope = stored;
-      }
-    } catch (e) {
-      // ignore
-    }
-  }
+  const effectiveScope: 'PILIHAN' | 'SELURUH' = scopeOverride || 'PILIHAN';
 
   // Pada Sesi Cek Hb Pilihan:
   // Pasien tidak terjadwal (karena Hb bulan sebelumnya >= 9.0) otomatis mendapatkan terapi maintenance
@@ -349,30 +325,30 @@ function getSingleDayFromDateInternal(dateStr?: string): SingleHDDay {
 /**
  * Menghitung tanggal pertemuan HD ke-1 dan ke-2 di bulan terkait untuk pasien
  */
-export function computeSecondHDDateOfMonth(
+export function computeMonthHDSessionsInternal(
   yearMonth: string,
   scheduleDay: HDDaySchedule = 'Senin - Kamis',
   singleDay?: SingleHDDay,
   hdFrequency?: HDFrequency,
   lastHdDate?: string
-): { firstDate: { dateNumber: number; dateString: string }; secondDate: { dateNumber: number; dateString: string } } {
+): { dateNumber: number; dayOfWeek: number; dateString: string }[] {
   const [yearStr, monthStr] = yearMonth.split('-');
   const year = parseInt(yearStr, 10) || new Date().getFullYear();
   const month = parseInt(monthStr, 10) || (new Date().getMonth() + 1);
   const daysInMonth = new Date(year, month, 0).getDate();
 
-  const sessions: { dateNumber: number; dateString: string }[] = [];
+  const sessions: { dateNumber: number; dayOfWeek: number; dateString: string }[] = [];
 
   for (let d = 1; d <= daysInMonth; d++) {
     const dt = new Date(year, month - 1, d);
     const dayOfWeek = dt.getDay(); // 0 = Minggu, 1 = Senin, ... 6 = Sabtu
-    const dateString = `${yearMonth}-${String(d).padStart(2, '0')}`;
+    const dateString = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 
     let isHD = false;
     if (hdFrequency === '1 kali / 2 minggu') {
       const effectiveSingleDay = singleDay || (lastHdDate ? getSingleDayFromDateInternal(lastHdDate) : undefined);
-      const targetDay = effectiveSingleDay 
-        ? (effectiveSingleDay === 'Senin' ? 1 : effectiveSingleDay === 'Selasa' ? 2 : effectiveSingleDay === 'Rabu' ? 3 : effectiveSingleDay === 'Kamis' ? 4 : effectiveSingleDay === 'Jumat' ? 5 : 6) 
+      const targetDay = effectiveSingleDay
+        ? (effectiveSingleDay === 'Senin' ? 1 : effectiveSingleDay === 'Selasa' ? 2 : effectiveSingleDay === 'Rabu' ? 3 : effectiveSingleDay === 'Kamis' ? 4 : effectiveSingleDay === 'Jumat' ? 5 : 6)
         : (scheduleDay === 'Senin - Kamis' ? 1 : scheduleDay === 'Selasa - Jumat' ? 2 : 3);
       if (dayOfWeek === targetDay) {
         if (lastHdDate) {
@@ -382,7 +358,6 @@ export function computeSecondHDDateOfMonth(
           const diffDays = Math.round((currUtc - lastUtc) / (1000 * 60 * 60 * 24));
           isHD = Math.abs(diffDays) % 14 === 0;
         } else {
-          // Cari hari target pertama di bulan ini sebagai acuan kelipatan 14 hari
           let firstTargetDay = 1;
           for (let f = 1; f <= 7; f++) {
             if (new Date(year, month - 1, f).getDay() === targetDay) {
@@ -405,15 +380,32 @@ export function computeSecondHDDateOfMonth(
     }
 
     if (isHD) {
-      sessions.push({ dateNumber: d, dateString });
+      sessions.push({ dateNumber: d, dayOfWeek, dateString });
     }
   }
 
+  return sessions;
+}
+
+/**
+ * Menghitung tanggal pertemuan HD ke-1 dan ke-2 di bulan terkait untuk pasien
+ */
+export function computeSecondHDDateOfMonth(
+  yearMonth: string,
+  scheduleDay: HDDaySchedule = 'Senin - Kamis',
+  singleDay?: SingleHDDay,
+  hdFrequency?: HDFrequency,
+  lastHdDate?: string
+): { firstDate: { dateNumber: number; dateString: string }; secondDate: { dateNumber: number; dateString: string } } {
+  const sessions = computeMonthHDSessionsInternal(yearMonth, scheduleDay, singleDay, hdFrequency, lastHdDate);
   const defaultFirst = { dateNumber: 1, dateString: `${yearMonth}-01` };
   const first = sessions[0] || defaultFirst;
   const second = sessions[1] || first;
 
-  return { firstDate: first, secondDate: second };
+  return {
+    firstDate: { dateNumber: first.dateNumber, dateString: first.dateString },
+    secondDate: { dateNumber: second.dateNumber, dateString: second.dateString },
+  };
 }
 
 /**
@@ -423,24 +415,17 @@ export function computeSecondHDDateOfMonth(
  * dan untuk pasien 1x/2 minggu dijadwalkan pada Sesi 1 dan Sesi 2.
  */
 export function generateDefaultWeeks(
-  category: string, 
-  yearMonth: string, 
+  category: string,
+  yearMonth: string,
   hdFrequency?: HDFrequency,
-  scheduleDay?: HDDaySchedule,
+  scheduleDay: HDDaySchedule = 'Senin - Kamis',
   singleDay?: SingleHDDay,
   lastHdDate?: string
 ): PatientRecord['weeks'] {
-  const [yearStr, monthStr] = yearMonth.split('-');
-  const year = parseInt(yearStr, 10) || new Date().getFullYear();
-  const month = parseInt(monthStr, 10) || (new Date().getMonth() + 1);
-
-  const { firstDate, secondDate } = computeSecondHDDateOfMonth(yearMonth, scheduleDay, singleDay, hdFrequency, lastHdDate);
-
-  // Estimasi tanggal untuk minggu-minggu berikutnya jika diperlukan
-  const formatDay = (day: number) => {
-    const d = new Date(year, month - 1, Math.min(day, 28));
-    return d.toISOString().split('T')[0];
-  };
+  const sessions = computeMonthHDSessionsInternal(yearMonth, scheduleDay, singleDay, hdFrequency, lastHdDate);
+  const defaultFirst = { dateNumber: 1, dayOfWeek: 1, dateString: `${yearMonth}-01` };
+  const firstDate = sessions[0] || defaultFirst;
+  const secondDate = sessions[1] || firstDate;
 
   const isBiweekly = hdFrequency === '1 kali / 2 minggu';
   const isOnceWeekly = hdFrequency === '1 kali dalam satu minggu';
@@ -449,8 +434,6 @@ export function generateDefaultWeeks(
 
   if (isBiweekly) {
     if (isEpo4x) {
-      // Pasien HD 1x/2 minggu (2x 2000 IU / 2 ampul):
-      // Sesuai aturan: Pemberian EPO dimulai dari SESI AWAL HD (Sesi 1), dan sesi berikutnya di Sesi 2 (14 hari kemudian).
       const firstWeekNum = firstDate.dateNumber <= 7 ? 1 : 2;
       const secondWeekNum = secondDate.dateNumber <= 21 ? 3 : 4;
 
@@ -483,8 +466,6 @@ export function generateDefaultWeeks(
     }
 
     if (isEpo1x) {
-      // Pasien HD 1x/2 minggu dosis pemeliharaan 1x 2000 IU:
-      // Pemberian EPO dimulai dari SESI AWAL HD (Sesi 1)
       const firstWeekNum = firstDate.dateNumber <= 7 ? 1 : 2;
 
       const weeksRes: PatientRecord['weeks'] = {
@@ -515,38 +496,36 @@ export function generateDefaultWeeks(
 
   if (isOnceWeekly) {
     if (isEpo4x) {
-      // Pasien HD 1x/minggu: Pemberian EPO dimulai dari SESI AWAL HD (Minggu 1 / Sesi 1)
       return {
         week1: {
           weekNumber: 1,
-          plannedDate: firstDate.dateString,
+          plannedDate: sessions[0]?.dateString || firstDate.dateString,
           status: 'Belum',
           doseIU: 2000,
           notes: 'Pemberian EPO Sesi Awal HD (HD 1x/Minggu)',
         },
         week2: {
           weekNumber: 2,
-          plannedDate: formatDay(firstDate.dateNumber + 7),
-          status: 'Belum',
-          doseIU: 2000,
+          plannedDate: sessions[1]?.dateString,
+          status: sessions[1] ? 'Belum' : 'Tidak Ada Jadwal',
+          doseIU: sessions[1] ? 2000 : 0,
         },
         week3: {
           weekNumber: 3,
-          plannedDate: formatDay(firstDate.dateNumber + 14),
-          status: 'Belum',
-          doseIU: 2000,
+          plannedDate: sessions[2]?.dateString,
+          status: sessions[2] ? 'Belum' : 'Tidak Ada Jadwal',
+          doseIU: sessions[2] ? 2000 : 0,
         },
         week4: {
           weekNumber: 4,
-          plannedDate: formatDay(firstDate.dateNumber + 21),
-          status: 'Belum',
-          doseIU: 2000,
+          plannedDate: sessions[3]?.dateString,
+          status: sessions[3] ? 'Belum' : 'Tidak Ada Jadwal',
+          doseIU: sessions[3] ? 2000 : 0,
         },
       };
     }
 
     if (isEpo1x) {
-      // Pasien HD 1x/minggu (Maintenance): Dimulai dari SESI AWAL HD
       return {
         week1: {
           weekNumber: 1,
@@ -569,32 +548,41 @@ export function generateDefaultWeeks(
     };
   }
 
-  // Pasien 2x/minggu: Alokasi dimulai pada pertemuan HD kedua di bulan terkait
+  // Pasien 2x/minggu:
+  // - Minggu 1: Pertemuan HD kedua (sessions[1])
+  // - Minggu 2, 3, 4: Sesi Hari Awal (Senin/Selasa/Rabu) setelah pertemuan HD kedua
+  const primaryDay = scheduleDay === 'Senin - Kamis' ? 1 : scheduleDay === 'Selasa - Jumat' ? 2 : 3;
+  const followingPrimaries = sessions.filter((s, idx) => idx > 1 && s.dayOfWeek === primaryDay);
+  const w1Date = secondDate.dateString;
+  const w2Date = followingPrimaries[0]?.dateString || sessions[3]?.dateString;
+  const w3Date = followingPrimaries[1]?.dateString || sessions[5]?.dateString;
+  const w4Date = followingPrimaries[2]?.dateString || sessions[7]?.dateString;
+
   return {
     week1: {
       weekNumber: 1,
-      plannedDate: secondDate.dateString,
+      plannedDate: w1Date,
       status: (isEpo4x || isEpo1x) ? 'Belum' : 'Tidak Ada Jadwal',
       doseIU: (isEpo4x || isEpo1x) ? 2000 : 0,
       notes: (isEpo4x || isEpo1x) ? 'Otomatis dijadwalkan pada pertemuan HD kedua di bulan terkait' : undefined,
     },
     week2: {
       weekNumber: 2,
-      plannedDate: formatDay(secondDate.dateNumber + 7),
-      status: isEpo4x ? 'Belum' : 'Tidak Ada Jadwal',
-      doseIU: isEpo4x ? 2000 : 0,
+      plannedDate: isEpo4x ? w2Date : undefined,
+      status: (isEpo4x && w2Date) ? 'Belum' : 'Tidak Ada Jadwal',
+      doseIU: (isEpo4x && w2Date) ? 2000 : 0,
     },
     week3: {
       weekNumber: 3,
-      plannedDate: formatDay(secondDate.dateNumber + 14),
-      status: isEpo4x ? 'Belum' : 'Tidak Ada Jadwal',
-      doseIU: isEpo4x ? 2000 : 0,
+      plannedDate: isEpo4x ? w3Date : undefined,
+      status: (isEpo4x && w3Date) ? 'Belum' : 'Tidak Ada Jadwal',
+      doseIU: (isEpo4x && w3Date) ? 2000 : 0,
     },
     week4: {
       weekNumber: 4,
-      plannedDate: formatDay(secondDate.dateNumber + 21),
-      status: isEpo4x ? 'Belum' : 'Tidak Ada Jadwal',
-      doseIU: isEpo4x ? 2000 : 0,
+      plannedDate: isEpo4x ? w4Date : undefined,
+      status: (isEpo4x && w4Date) ? 'Belum' : 'Tidak Ada Jadwal',
+      doseIU: (isEpo4x && w4Date) ? 2000 : 0,
     },
   };
 }

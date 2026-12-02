@@ -671,12 +671,33 @@ export function isPatientInactiveOnDate(patient: PatientRecord, dateString?: str
   return false;
 }
 
+export function isStaleNonRoutineRecord(rec?: DailyActionRecord): boolean {
+  if (!rec) return false;
+  if (rec.rescheduledToDate || rec.rescheduledFromDate) return false;
+  if (
+    rec.administeredAt === 'Tercatat di Google Sheets' ||
+    rec.notes === 'Ditunda di Google Sheets' ||
+    rec.notes === 'Dibatalkan di Google Sheets'
+  ) {
+    return true;
+  }
+  if (
+    rec.status === 'Belum' &&
+    !rec.customCellText &&
+    !rec.isHbUpdateDate
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function getRawDateDoseDisplayInfo(
   patient: PatientRecord,
   dateNumber: number,
   monthInfo: { daysInMonth: number; days: { dateNumber: number; dayOfWeek: number; dateString: string }[] }
 ): DateDoseInfo {
   const dayInfo = monthInfo.days[dateNumber - 1];
+  const targetMonth = monthInfo.days[0]?.dateString?.slice(0, 7) || patient.monthPeriod;
   if (!dayInfo) {
     return {
       isHD: false,
@@ -695,7 +716,7 @@ function getRawDateDoseDisplayInfo(
 
   // KONDISI KHUSUS: Tanggal ini BUKAN hari HD rutin, namun memiliki catatan tindakan atau menerima tukar hari bebas (reschedule)
   if (!isRoutineHD) {
-    if (existingRecord) {
+    if (existingRecord && !isStaleNonRoutineRecord(existingRecord)) {
       if (existingRecord.rescheduledToDate) {
         return {
           isHD: true,
@@ -798,8 +819,8 @@ function getRawDateDoseDisplayInfo(
   const nextHDDate = nextSession ? nextSession.dateNumber : null;
   const pairedDate = nextHDDate;
 
-  const reco = getEffectivePatientRecommendation(patient);
-  const effectiveHb = getEffectivePatientHb(patient);
+  const reco = getEffectivePatientRecommendation(patient, targetMonth);
+  const effectiveHb = getEffectivePatientHb(patient, targetMonth);
   const isPrimary = sessionIndex === 2; // Pertemuan HD kedua adalah sesi utama alokasi EPO
 
   // Cek apakah tanggal ini merupakan sesi evaluasi Cek Lab Hb awal bulan (pertemuan pertama atau tanggal manual)
@@ -1305,7 +1326,7 @@ function getRawDateDoseDisplayInfo(
   // Satu sesi per minggu terjadwal EPO 2000 IU (sesi Hari Awal), dan sesi lainnya sesi rutin HD
   const isPrimaryDay = isPrimaryHDDay(dayInfo.dayOfWeek, patient.scheduleDay);
   if (isPrimaryDay) {
-    const weekNum = getHDSessionWeek(dateNumber, monthInfo.daysInMonth, patient.scheduleDay);
+    const weekNum = getHDSessionWeek(dateNumber, monthInfo.daysInMonth, patient.scheduleDay, undefined, patient.singleDay, patient.hdFrequency, targetMonth);
     return {
       isHD: true,
       isHbCheck: false,
@@ -1383,16 +1404,23 @@ export function getHDSessionWeek(
   scheduleDay?: HDDaySchedule,
   postponedFromDate?: number,
   singleDay?: SingleHDDay,
-  hdFrequency?: HDFrequency
+  hdFrequency?: HDFrequency,
+  yearMonth?: string
 ): 1 | 2 | 3 | 4 {
   // Jika ini adalah pengalihan dari penundaan hari lain, gunakan tanggal asal
   const targetDate = postponedFromDate || dateNumber;
 
   let normalizedDate = targetDate;
-  if (hdFrequency !== '1 kali dalam satu minggu' && scheduleDay && normalizedDate > 3) {
+  if (hdFrequency !== '1 kali dalam satu minggu' && hdFrequency !== '1 kali / 2 minggu' && scheduleDay && normalizedDate > 3) {
     // Hari kedua (Kamis untuk Senin-Kamis, Jumat untuk Selasa-Jumat, Sabtu untuk Rabu-Sabtu)
     // berjarak 3 hari dari Hari Awalnya. Jika dinormalkan -3, selalu merujuk pada Hari Awal yang sama.
-    const refDay = new Date(2026, 8, targetDate).getDay(); // Acuan Sept 2026
+    let refDay: number;
+    if (yearMonth && /^\d{4}-\d{2}$/.test(yearMonth)) {
+      const [y, m] = yearMonth.split('-').map(Number);
+      refDay = new Date(y, m - 1, targetDate).getDay();
+    } else {
+      refDay = new Date(2026, 8, targetDate).getDay(); // Fallback legacy
+    }
     if (!isPrimaryHDDay(refDay, scheduleDay) && normalizedDate - 3 >= 1) {
       normalizedDate = normalizedDate - 3;
     }
@@ -1709,13 +1737,7 @@ export async function pushPatientsToSheet(
   const metadata = await getSpreadsheetDetails(spreadsheetId, accessToken);
   const existingSheets: string[] = (metadata.sheets || []).map((s: any) => s.properties?.title);
 
-  let effectiveScope = scheduleScope;
-  if (!effectiveScope) {
-    try {
-      const stored = localStorage.getItem('epocare_lab_schedule_mode');
-      if (stored === 'SELURUH' || stored === 'PILIHAN') effectiveScope = stored;
-    } catch (e) {}
-  }
+  const effectiveScope = scheduleScope;
 
   const sheetsToUpdate = targetSchedule 
     ? SCHEDULE_SHEETS.filter((s) => s.title === targetSchedule)
@@ -2138,11 +2160,21 @@ export function parseDailyRecordsFromRow(
     }
   }
 
+  const monthInfo = getMonthDaysInfo(currentMonth);
+
   for (let d = 1; d <= daysInMonth; d++) {
     const cellIdx = dateStartIndex - 1 + d;
     if (cellIdx >= row.length) break;
     const rawCell = (row[cellIdx] || '').toString().trim();
     if (!rawCell || rawCell === '-') continue;
+
+    // Validasi ketat: Hanya terima tanda tindakan dari Google Sheet apabila tanggal d benar-benar
+    // sesuai dengan hari jadwal HD pasien pada bulan target (mencegah kebocoran tanda bulan sebelumnya).
+    const dayInfo = monthInfo.days[d - 1];
+    const isRoutineOnDate = dayInfo
+      ? isDateInHDDay(dayInfo.dayOfWeek, scheduleDay, singleDay, hdFrequency, dayInfo.dateString, lastHdDate)
+      : false;
+    if (!isRoutineOnDate) continue;
 
     if (rawCell === '✅' || rawCell.toUpperCase() === 'P' || rawCell.includes('✅')) {
       dailyRecords[d] = {
@@ -2150,7 +2182,7 @@ export function parseDailyRecordsFromRow(
         administeredAt: 'Tercatat di Google Sheets',
         administeredBy: 'Perawat HD',
       };
-      const weekNum = getHDSessionWeek(d, daysInMonth, scheduleDay);
+      const weekNum = getHDSessionWeek(d, daysInMonth, scheduleDay, undefined, singleDay, hdFrequency, currentMonth);
       const wKey = `week${weekNum}` as 'week1' | 'week2' | 'week3' | 'week4';
       if (weeks[wKey]) {
         weeks[wKey].status = 'Diberikan';
@@ -2162,7 +2194,7 @@ export function parseDailyRecordsFromRow(
         status: 'Tunda',
         notes: 'Ditunda di Google Sheets',
       };
-      const weekNum = getHDSessionWeek(d, daysInMonth, scheduleDay);
+      const weekNum = getHDSessionWeek(d, daysInMonth, scheduleDay, undefined, singleDay, hdFrequency, currentMonth);
       const wKey = `week${weekNum}` as 'week1' | 'week2' | 'week3' | 'week4';
       if (weeks[wKey] && weeks[wKey].status !== 'Diberikan') {
         weeks[wKey].status = 'Tunda';
@@ -2186,7 +2218,6 @@ export function parseDailyRecordsFromRow(
   }
 
   // Hubungkan penundaan (Tunda / ❌) ke sesi HD berikutnya secara otomatis
-  const monthInfo = getMonthDaysInfo(currentMonth);
   const patientSessions = getPatientMonthHDSessions({
     scheduleDay,
     singleDay,
@@ -2844,68 +2875,14 @@ export function extractYearlyPatientInfoMap(
 }
 
 /**
- * Menyimpan cache data 12 bulan ke localStorage sehingga pergantian bulan di UI
- * selalu 100% konsisten dengan data Google Sheet.
+ * Fungsi no-op (seluruh data bulan disimpan langsung di Supabase)
  */
 export function cacheAllYearlyMonthsData(
-  yearlyRows: string[][],
-  yearStr: string,
-  basePatients: PatientRecord[]
+  _yearlyRows: string[][],
+  _yearStr: string,
+  _basePatients: PatientRecord[]
 ): void {
-  if (!yearlyRows || yearlyRows.length <= 1 || !basePatients || basePatients.length === 0) return;
-  if (typeof localStorage === 'undefined') return;
-  try {
-    for (let m = 1; m <= 12; m++) {
-      const monthStr = `${yearStr}-${String(m).padStart(2, '0')}`;
-      const monthMap = extractYearlyPatientInfoMap(yearlyRows, monthStr);
-
-      const monthPatients = basePatients.map(p => {
-        const rmKey = p.noRm.toLowerCase().trim();
-        const normRm = rmKey.replace(/[^a-z0-9]/g, '');
-        const normName = p.name.toLowerCase().trim().replace(/[^a-z0-9]/g, '');
-        const info = monthMap.get(rmKey) || monthMap.get(normRm) || monthMap.get(normName);
-
-        const hbValue = info?.currentHb && info.currentHb > 0 ? info.currentHb : 0;
-        const prevHbValue = info?.prevHb && info.prevHb > 0 ? info.prevHb : undefined;
-
-        const isSelective = (typeof prevHbValue === 'number' && prevHbValue > 0 && Number(prevHbValue.toFixed(1)) <= 8.9) ||
-          (hbValue > 0 && Number(hbValue.toFixed(1)) <= 8.9) ||
-          ((!prevHbValue || prevHbValue === 0) && hbValue === 0);
-
-        const reco = calculateClinicalRecommendation(hbValue, p.hdFrequency);
-        const weeks = generateDefaultWeeks(reco.category, monthStr, p.hdFrequency, p.scheduleDay, p.singleDay, p.lastHdDate);
-        const firstHDDate = getFirstHDDateOfMonth(monthStr, p.scheduleDay, p.singleDay, p.hdFrequency, p.lastHdDate).dateString;
-
-        return {
-          ...p,
-          hbValue,
-          prevHbValue,
-          monthPeriod: monthStr,
-          hbDate: `${monthStr}-02`,
-          isSelectiveHb: isSelective,
-          recommendation: reco,
-          weeks,
-          dailyRecords: {},
-          labSchedule: {
-            scheduledDate: firstHDDate,
-            testType: isSelective ? 'Cek Hb Pilihan (Hb ≤ 8.9)' : 'Rutin Hb (Evaluasi EPO)',
-            status: hbValue > 0 ? 'Selesai' : 'Terjadwal',
-            resultHb: hbValue > 0 ? hbValue : undefined,
-            isSelectiveHb: isSelective,
-            selectiveReason: isSelective ? `Nilai Hb acuan ${prevHbValue ? prevHbValue.toFixed(1) : '< 9.0'} g/dL (< 9.0 g/dL)` : undefined,
-            notes: info?.notes,
-          },
-          updatedAt: new Date().toISOString(),
-        };
-      });
-
-      localStorage.setItem('dialysis_patients_data_' + monthStr, JSON.stringify(monthPatients));
-    }
-
-    localStorage.setItem('epocare_yearly_rows_' + yearStr, JSON.stringify(yearlyRows));
-  } catch (e) {
-    console.warn('Gagal caching data 12 bulan:', e);
-  }
+  // No-op: seluruh data disimpan penuh di Supabase tanpa cache lokal
 }
 
 /**
@@ -2939,19 +2916,10 @@ export function buildNextMonthLabScheduleTable(
 
   let effectiveScope: 'PILIHAN' | 'SELURUH' = scheduleScope || 'PILIHAN';
   if (!scheduleScope) {
-    try {
-      const stored = localStorage.getItem('epocare_lab_schedule_mode');
-      if (stored === 'SELURUH' || stored === 'PILIHAN') {
-        effectiveScope = stored;
-      } else {
-        const hasScheduledHighHb = patients.some(
-          (p) => p.labSchedule?.status === 'Terjadwal' && !isSelectiveHbCandidate(p)
-        );
-        effectiveScope = hasScheduledHighHb ? 'SELURUH' : 'PILIHAN';
-      }
-    } catch (e) {
-      // ignore
-    }
+    const hasScheduledHighHb = patients.some(
+      (p) => p.labSchedule?.status === 'Terjadwal' && !isSelectiveHbCandidate(p)
+    );
+    effectiveScope = hasScheduledHighHb ? 'SELURUH' : 'PILIHAN';
   }
 
   const header: string[] = [
@@ -3099,19 +3067,10 @@ export function buildNextMonthCalendarMatrix(
 
   let effectiveScope: 'PILIHAN' | 'SELURUH' = scheduleScope || 'PILIHAN';
   if (!scheduleScope) {
-    try {
-      const stored = localStorage.getItem('epocare_lab_schedule_mode');
-      if (stored === 'SELURUH' || stored === 'PILIHAN') {
-        effectiveScope = stored;
-      } else {
-        const hasScheduledHighHb = patients.some(
-          (p) => p.labSchedule?.status === 'Terjadwal' && !isSelectiveHbCandidate(p)
-        );
-        effectiveScope = hasScheduledHighHb ? 'SELURUH' : 'PILIHAN';
-      }
-    } catch (e) {
-      // ignore
-    }
+    const hasScheduledHighHb = patients.some(
+      (p) => p.labSchedule?.status === 'Terjadwal' && !isSelectiveHbCandidate(p)
+    );
+    effectiveScope = hasScheduledHighHb ? 'SELURUH' : 'PILIHAN';
   }
 
   const colHeaders: string[] = operatingDays.map((d) => {
@@ -3790,13 +3749,23 @@ export async function pullViaAppsScript(
   forceRefresh: boolean = false,
   spreadsheetId?: string
 ): Promise<PatientRecord[]> {
+  const bundle = await pullViaAppsScriptBundle(webAppUrl, currentMonth, forceRefresh, spreadsheetId);
+  return bundle.patients;
+}
+
+export async function pullViaAppsScriptBundle(
+  webAppUrl: string, 
+  currentMonth: string, 
+  forceRefresh: boolean = false,
+  spreadsheetId?: string
+): Promise<{ patients: PatientRecord[]; yearlyRows: string[][] }> {
   const cleanUrl = sanitizeAppsScriptUrl(webAppUrl) || DEFAULT_APPS_SCRIPT_URL;
   const effectiveSheetId = (spreadsheetId || OFFICIAL_SPREADSHEET_ID).trim();
 
   // Gunakan cache jika baru ditarik kurang dari 8 detik lalu dan tidak dipaksa refresh
   const now = Date.now();
   if (!forceRefresh && lastPulledCache && lastPulledCache.url === cleanUrl && lastPulledCache.month === currentMonth && (now - lastPulledCache.timestamp) < 8000) {
-    return lastPulledCache.data;
+    return { patients: lastPulledCache.data, yearlyRows: [] };
   }
 
   let yearlyRows: string[][] = [];
@@ -4345,7 +4314,132 @@ export async function pullViaAppsScript(
     }
   }
 
-  return allPatients;
+  return {
+    patients: allPatients,
+    yearlyRows,
+  };
+}
+
+export interface YearlyMigrationBatch {
+  monthPeriod: string;
+  patients: PatientRecord[];
+  hasHbData: boolean;
+  preserveExistingDailyRecords: boolean;
+}
+
+/**
+ * Membangun batch data pasien untuk migrasi multi-bulan (Jan-Des) dari Google Sheet
+ * (`REKAP_HB_TAHUNAN` + 3 sheet jadwal harian) ke Supabase.
+ */
+export function buildYearlyMigrationBatches(
+  yearlyRows: string[][],
+  yearStr: string,
+  activeMonth: string,
+  activePatients: PatientRecord[]
+): YearlyMigrationBatch[] {
+  if (!activePatients || activePatients.length === 0) return [];
+
+  const batches: YearlyMigrationBatch[] = [];
+
+  for (let m = 1; m <= 12; m++) {
+    const monthStr = `${yearStr}-${String(m).padStart(2, '0')}`;
+
+    if (monthStr === activeMonth) {
+      batches.push({
+        monthPeriod: monthStr,
+        patients: activePatients.map((p) => ({
+          ...p,
+          monthPeriod: monthStr,
+        })),
+        hasHbData: activePatients.some((p) => p.hbValue > 0),
+        preserveExistingDailyRecords: false,
+      });
+      continue;
+    }
+
+    if (!yearlyRows || yearlyRows.length <= 1) continue;
+
+    const monthMap = extractYearlyPatientInfoMap(yearlyRows, monthStr);
+    const monthPatients: PatientRecord[] = activePatients.map((p) => {
+      const rmKey = p.noRm.toLowerCase().trim();
+      const normRm = rmKey.replace(/[^a-z0-9]/g, '');
+      const normName = p.name.toLowerCase().trim().replace(/[^a-z0-9]/g, '');
+      const info = monthMap.get(rmKey) || monthMap.get(normRm) || monthMap.get(normName);
+
+      const hbValue = info?.currentHb && info.currentHb > 0 ? info.currentHb : 0;
+      const prevHbValue = info?.prevHb && info.prevHb > 0 ? info.prevHb : undefined;
+
+      const isSelective =
+        (typeof prevHbValue === 'number' && prevHbValue > 0 && Number(prevHbValue.toFixed(1)) <= 8.9) ||
+        (hbValue > 0 && Number(hbValue.toFixed(1)) <= 8.9) ||
+        ((!prevHbValue || prevHbValue === 0) && hbValue === 0);
+
+      const reco = calculateClinicalRecommendation(hbValue, p.hdFrequency);
+      const weeks = generateDefaultWeeks(
+        reco.category,
+        monthStr,
+        p.hdFrequency,
+        p.scheduleDay,
+        p.singleDay,
+        p.lastHdDate
+      );
+      const firstHDDate = getFirstHDDateOfMonth(
+        monthStr,
+        p.scheduleDay,
+        p.singleDay,
+        p.hdFrequency,
+        p.lastHdDate
+      ).dateString;
+
+      return {
+        ...p,
+        hbValue,
+        prevHbValue,
+        monthPeriod: monthStr,
+        hbDate: `${monthStr}-02`,
+        isSelectiveHb: isSelective,
+        recommendation: reco,
+        weeks,
+        dailyRecords: {},
+        overallStatus:
+          p.patientStatus && p.patientStatus !== 'Aktif'
+            ? p.patientStatus === 'Rawat Inap'
+              ? 'Perlu Perhatian'
+              : 'Selesai'
+            : hbValue === 0
+            ? 'Menunggu'
+            : reco.category === 'TRANSFUSI_2_RAWAT_INAP'
+            ? 'Perlu Perhatian'
+            : 'Berjalan',
+        labSchedule: {
+          scheduledDate: firstHDDate,
+          testType: isSelective ? 'Cek Hb Pilihan (Hb ≤ 8.9)' : 'Rutin Hb (Evaluasi EPO)',
+          status: hbValue > 0 ? 'Selesai' : 'Terjadwal',
+          resultHb: hbValue > 0 ? hbValue : undefined,
+          isSelectiveHb: isSelective,
+          selectiveReason: isSelective
+            ? `Nilai Hb acuan ${prevHbValue ? prevHbValue.toFixed(1) : '< 9.0'} g/dL (< 9.0 g/dL)`
+            : undefined,
+          notes: info?.notes,
+        },
+        clinicalNotes: info?.notes || p.clinicalNotes,
+        doctorInCharge: info?.doctor || p.doctorInCharge,
+        updatedAt: new Date().toISOString(),
+      };
+    });
+
+    const hasHbData = monthPatients.some((mp) => mp.hbValue > 0 || (mp.prevHbValue !== undefined && mp.prevHbValue > 0));
+    if (hasHbData) {
+      batches.push({
+        monthPeriod: monthStr,
+        patients: monthPatients,
+        hasHbData,
+        preserveExistingDailyRecords: true,
+      });
+    }
+  }
+
+  return batches;
 }
 
 export async function pushViaAppsScript(
@@ -4360,13 +4454,7 @@ export async function pushViaAppsScript(
     throw new Error('Web App URL Google Apps Script belum diisi.');
   }
 
-  let effectiveScope = scheduleScope;
-  if (!effectiveScope) {
-    try {
-      const stored = localStorage.getItem('epocare_lab_schedule_mode');
-      if (stored === 'SELURUH' || stored === 'PILIHAN') effectiveScope = stored;
-    } catch (e) {}
-  }
+  const effectiveScope = scheduleScope;
 
   const scheduleData: Record<string, string[][]> = {};
 

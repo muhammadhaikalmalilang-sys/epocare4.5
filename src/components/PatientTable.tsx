@@ -21,17 +21,14 @@ import {
   ClipboardPaste, 
   Plus, 
   Users, 
-  ArrowUpFromLine, 
-  ArrowDownToLine, 
   RefreshCw, 
   FlaskConical, 
-  FileSpreadsheet, 
   CalendarDays,
   HeartPulse,
   ArrowRightLeft,
   CalendarClock
 } from 'lucide-react';
-import { PatientRecord, DoseStatus, HDDaySchedule, HDShift, PatientLifeStatus } from '../types/dialysis';
+import { PatientRecord, DoseStatus, HDDaySchedule, HDShift, PatientLifeStatus, LabScheduleScope } from '../types/dialysis';
 import { getHbProtocolStyle, getEffectivePatientRecommendation, getEffectivePatientHb, sortPatientsAlphabetically } from '../services/clinicalRules';
 import { 
   getMonthDaysInfo, 
@@ -90,15 +87,12 @@ interface PatientTableProps {
   onOpenLabScheduleModal?: (patientId?: string) => void;
   onOpenExportExcelModal?: (schedule?: HDDaySchedule | 'ALL') => void;
   onOpenEpoSchedulePrintModal?: () => void;
-  onPushToSheet?: (targetSchedule?: HDDaySchedule) => Promise<void>;
-  onPullFromSheet?: () => Promise<void>;
   isSyncing?: boolean;
-  autoSyncEnabled?: boolean;
-  onToggleAutoSync?: () => void;
   isLocked?: boolean;
   onLockedNotice?: () => void;
   activeSheetTab?: HDDaySchedule | 'ALL';
   onSheetTabChange?: (tab: HDDaySchedule | 'ALL') => void;
+  activeMonthMode?: LabScheduleScope;
 }
 
 /**
@@ -136,15 +130,12 @@ export const PatientTable: React.FC<PatientTableProps> = ({
   onOpenLabScheduleModal,
   onOpenExportExcelModal,
   onOpenEpoSchedulePrintModal,
-  onPushToSheet,
-  onPullFromSheet,
   isSyncing = false,
-  autoSyncEnabled = true,
-  onToggleAutoSync,
   isLocked = false,
   onLockedNotice,
   activeSheetTab: activeSheetTabProp,
   onSheetTabChange,
+  activeMonthMode,
 }) => {
   // Jadwal HD Aktif Hari Ini (Otomatis deteksi real-time)
   const todayActiveSchedule = getActiveHDDaySchedule();
@@ -360,8 +351,8 @@ export const PatientTable: React.FC<PatientTableProps> = ({
 
   // Render satu baris pasien pada tampilan matriks kalender
   const renderPatientMatrixRow = (patient: PatientRecord, displayNo: number) => {
-    const reco = getEffectivePatientRecommendation(patient, selectedMonth);
-    const effectiveHb = getEffectivePatientHb(patient, selectedMonth);
+    const reco = getEffectivePatientRecommendation(patient, selectedMonth, activeMonthMode);
+    const effectiveHb = getEffectivePatientHb(patient, selectedMonth, activeMonthMode);
     let patientEpoGiven = 0;
 
     return (
@@ -487,7 +478,7 @@ export const PatientTable: React.FC<PatientTableProps> = ({
               title={
                 displayHb > 0
                   ? `Kadar HB ${currentMonthName}: ${displayHb.toFixed(1)} g/dL • ${protocolName}`
-                  : `Kadar HB ${currentMonthName}: 0.0 g/dL (Belum ada data Hb di Google Sheet / Menunggu Lab)`
+                  : `Kadar HB ${currentMonthName}: 0.0 g/dL (Belum ada hasil Hb / Menunggu Lab)`
               }
             >
               <span className={colorClass}>
@@ -1404,16 +1395,6 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
-                        {onPullFromSheet && (
-                          <button
-                            onClick={() => onPullFromSheet()}
-                            disabled={isSyncing}
-                            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-bold rounded-lg text-xs flex items-center gap-1.5 shadow-xs transition cursor-pointer"
-                          >
-                            <ArrowDownToLine className="w-4 h-4" />
-                            <span>Tarik Data dari Google Sheet</span>
-                          </button>
-                        )}
                         {onOpenBulkImportModal && (
                           <button
                             onClick={onOpenBulkImportModal}
@@ -1904,7 +1885,7 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                             dose
                           );
                         } else {
-                          const weekNum = getHDSessionWeek(quickMenuData.dateNumber, monthInfo.daysInMonth);
+                          const weekNum = getHDSessionWeek(quickMenuData.dateNumber, monthInfo.daysInMonth, quickMenuData.patient.scheduleDay, undefined, quickMenuData.patient.singleDay, quickMenuData.patient.hdFrequency, selectedMonth);
                           onUpdateWeekStatus(quickMenuData.patient.id, `week${weekNum}` as any, 'Diberikan');
                         }
                         setQuickMenuData(null);
@@ -1952,7 +1933,7 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                                 '❌'
                               );
                             } else {
-                              const weekNum = getHDSessionWeek(quickMenuData.dateNumber, monthInfo.daysInMonth);
+                              const weekNum = getHDSessionWeek(quickMenuData.dateNumber, monthInfo.daysInMonth, quickMenuData.patient.scheduleDay, undefined, quickMenuData.patient.singleDay, quickMenuData.patient.hdFrequency, selectedMonth);
                               onUpdateWeekStatus(quickMenuData.patient.id, `week${weekNum}` as any, 'Tunda');
                             }
                             setQuickMenuData(null);
@@ -2027,7 +2008,7 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                         if (onUpdateDateAction) {
                           onUpdateDateAction(quickMenuData.patient.id, quickMenuData.dateNumber, 'Belum');
                         } else {
-                          const weekNum = getHDSessionWeek(quickMenuData.dateNumber, monthInfo.daysInMonth);
+                          const weekNum = getHDSessionWeek(quickMenuData.dateNumber, monthInfo.daysInMonth, quickMenuData.patient.scheduleDay, undefined, quickMenuData.patient.singleDay, quickMenuData.patient.hdFrequency, selectedMonth);
                           onUpdateWeekStatus(quickMenuData.patient.id, `week${weekNum}` as any, 'Belum');
                         }
                         setQuickMenuData(null);
@@ -2439,7 +2420,9 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                                 d.dayOfWeek,
                                 quickMenuData.patient.scheduleDay,
                                 quickMenuData.patient.singleDay,
-                                quickMenuData.patient.hdFrequency
+                                quickMenuData.patient.hdFrequency,
+                                d.dateString,
+                                quickMenuData.patient.lastHdDate
                               );
 
                               return (

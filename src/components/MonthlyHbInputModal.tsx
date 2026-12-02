@@ -14,15 +14,18 @@ import {
   HelpCircle,
   CalendarDays
 } from 'lucide-react';
-import { PatientRecord, HDDaySchedule, HDShift, isSelectiveHbCandidate } from '../types/dialysis';
+import { PatientRecord, LabScheduleScope, isSelectiveHbCandidate } from '../types/dialysis';
 import { calculateClinicalRecommendation } from '../services/clinicalRules';
 import { getFirstHDDateOfMonth, getNextYearMonth, getActiveHDDaySchedule, getTodayDayName } from '../services/googleSheets';
+import { fetchMonthFromSupabase, saveMonthlySettingToSupabase } from '../services/supabaseSync';
 
 interface MonthlyHbInputModalProps {
   isOpen: boolean;
   onClose: () => void;
   patients: PatientRecord[];
   selectedMonth: string;
+  activeMonthMode?: LabScheduleScope;
+  onModeChange?: (month: string, mode: LabScheduleScope) => void;
   onMonthChange?: (newMonth: string) => void;
   onSaveBatchHb: (
     updatedHbList: { id: string; hbValue: number; hbDate: string }[],
@@ -65,6 +68,8 @@ export const MonthlyHbInputModal: React.FC<MonthlyHbInputModalProps> = ({
   onClose,
   patients,
   selectedMonth,
+  activeMonthMode,
+  onModeChange,
   onMonthChange,
   onSaveBatchHb,
   onOpenLabScheduleModal,
@@ -123,15 +128,10 @@ export const MonthlyHbInputModal: React.FC<MonthlyHbInputModalProps> = ({
 
   // State Mode Sesi Input (Runtutan 1, 3, 4):
   // 'ALL_PATIENTS' = Sesi 1: Cek HB Seluruh Pasien
-  // 'SELECTIVE_PATIENTS' = Sesi 2: Cek HB Pasien Pilihan (Hb Bulan Lalu <= 8.9 mg/dl)
-  const [sessionMode, setSessionMode] = useState<'ALL_PATIENTS' | 'SELECTIVE_PATIENTS'>(() => {
-    try {
-      const stored = localStorage.getItem('epocare_lab_schedule_mode_' + activeMonth) || localStorage.getItem('epocare_lab_schedule_mode');
-      if (stored === 'SELURUH') return 'ALL_PATIENTS';
-      if (stored === 'PILIHAN') return 'SELECTIVE_PATIENTS';
-    } catch (e) {}
-    return 'ALL_PATIENTS';
-  });
+  // 'SELECTIVE_PATIENTS' = Sesi 2: Cek HB Pasien Pilihan (Hb Bulan Lalu <= 8.9 g/dL)
+  const [sessionMode, setSessionMode] = useState<'ALL_PATIENTS' | 'SELECTIVE_PATIENTS'>(() =>
+    activeMonthMode === 'SELURUH' ? 'ALL_PATIENTS' : 'SELECTIVE_PATIENTS'
+  );
 
   // Identifikasi pasien selektif (kandidat Cek Hb Pilihan dengan Hb sebelumnya <= 8.9)
   const isSelective = (p: PatientRecord): boolean => {
@@ -158,6 +158,38 @@ export const MonthlyHbInputModal: React.FC<MonthlyHbInputModalProps> = ({
   // Status feedback tersimpan per-pasien
   const [savedPatientId, setSavedPatientId] = useState<string | null>(null);
 
+  // Sinkronkan sessionMode langsung dari Supabase saat modal dibuka atau berpindah bulan aktif
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+
+    if (activeMonthMode === 'SELURUH' || activeMonthMode === 'PILIHAN') {
+      setSessionMode(activeMonthMode === 'SELURUH' ? 'ALL_PATIENTS' : 'SELECTIVE_PATIENTS');
+    }
+
+    void fetchMonthFromSupabase(activeMonth).then((supaRes) => {
+      if (cancelled || !supaRes?.configured || !supaRes.schemaReady) return;
+      const mode = supaRes.labScheduleMode;
+      if (mode === 'SELURUH') {
+        setSessionMode('ALL_PATIENTS');
+        onModeChange?.(activeMonth, 'SELURUH');
+      } else if (mode === 'PILIHAN') {
+        setSessionMode('SELECTIVE_PATIENTS');
+        onModeChange?.(activeMonth, 'PILIHAN');
+      } else {
+        const hasScheduledHigh = patients.some(
+          (p) => p.labSchedule?.status === 'Terjadwal' && !isSelectiveHbCandidate(p)
+        );
+        const derived: LabScheduleScope = hasScheduledHigh ? 'SELURUH' : 'PILIHAN';
+        setSessionMode(derived === 'SELURUH' ? 'ALL_PATIENTS' : 'SELECTIVE_PATIENTS');
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, activeMonth, activeMonthMode]);
+
   // Inisialisasi data form:
   // Halaman INPUT NILAI HB berfungsi untuk mengedit atau update Nilai HB.
   // Hanya menampilkan Nilai HB terbaru setiap pasien agar tidak membingungkan.
@@ -176,7 +208,7 @@ export const MonthlyHbInputModal: React.FC<MonthlyHbInputModalProps> = ({
           p.lastHdDate
         ).dateString;
 
-        // Ambil Nilai HB bulan berjalan pasien (jika belum ada data pada Google Sheet maka nilainya 0)
+        // Ambil Nilai HB bulan berjalan pasien (jika belum ada data di Supabase maka nilainya 0)
         let latestHb = 0;
         if (p.labSchedule && p.labSchedule.status === 'Selesai' && typeof p.labSchedule.resultHb === 'number' && p.labSchedule.resultHb > 0) {
           latestHb = p.labSchedule.resultHb;
@@ -200,18 +232,14 @@ export const MonthlyHbInputModal: React.FC<MonthlyHbInputModalProps> = ({
 
   const handleSwitchToAllPatients = () => {
     setSessionMode('ALL_PATIENTS');
-    try {
-      localStorage.setItem('epocare_lab_schedule_mode_' + activeMonth, 'SELURUH');
-      localStorage.setItem('epocare_lab_schedule_mode', 'SELURUH');
-    } catch (e) {}
+    onModeChange?.(activeMonth, 'SELURUH');
+    void saveMonthlySettingToSupabase(activeMonth, 'SELURUH');
   };
 
   const handleSwitchToSelectivePatients = () => {
     setSessionMode('SELECTIVE_PATIENTS');
-    try {
-      localStorage.setItem('epocare_lab_schedule_mode_' + activeMonth, 'PILIHAN');
-      localStorage.setItem('epocare_lab_schedule_mode', 'PILIHAN');
-    } catch (e) {}
+    onModeChange?.(activeMonth, 'PILIHAN');
+    void saveMonthlySettingToSupabase(activeMonth, 'PILIHAN');
   };
 
   // Simpan nilai Hb KHUSUS satu pasien tanpa merubah nilai pasien lain
@@ -371,10 +399,10 @@ export const MonthlyHbInputModal: React.FC<MonthlyHbInputModalProps> = ({
                 Input Hasil Nilai HB
               </h3>
 
-              {/* Selector Bulan Aktif */}
+              {/* Selector Bulan Evaluasi */}
               <div className="flex items-center gap-0.5 bg-rose-100/90 dark:bg-rose-950/80 border border-rose-300 dark:border-rose-800 rounded-md p-0.5 shadow-2xs">
                 <span className="text-[10px] font-bold text-rose-900 dark:text-rose-200 pl-1">
-                  Bulan:
+                  Bulan Evaluasi:
                 </span>
                 <button
                   type="button"
@@ -525,7 +553,7 @@ export const MonthlyHbInputModal: React.FC<MonthlyHbInputModalProps> = ({
         <div className="px-3 py-1 bg-slate-100/70 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400 shrink-0">
           <div className="flex items-center gap-1.5 overflow-x-auto">
             <span className="font-bold text-slate-700 dark:text-slate-300">Protokol:</span>
-            <span>&lt;5.9 (Ranap 2 Bag)</span>
+            <span>≤ 5.9 (Ranap 2 Bag)</span>
             <span>•</span>
             <span>6.0–6.9 (1 Bag PRC)</span>
             <span>•</span>

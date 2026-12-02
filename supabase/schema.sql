@@ -58,3 +58,9 @@ CREATE TABLE IF NOT EXISTS public.epocare_app_config (
 ALTER TABLE public.epocare_patients ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.epocare_monthly_settings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.epocare_app_config ENABLE ROW LEVEL SECURITY;
+
+-- Pastikan role service_role memiliki hak akses penuh pada tabel-tabel EPOCARE
+GRANT USAGE ON SCHEMA public TO service_role;
+GRANT ALL PRIVILEGES ON TABLE public.epocare_patients TO service_role;
+GRANT ALL PRIVILEGES ON TABLE public.epocare_monthly_settings TO service_role;
+GRANT ALL PRIVILEGES ON TABLE public.epocare_app_config TO service_role;

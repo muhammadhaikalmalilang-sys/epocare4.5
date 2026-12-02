@@ -13,26 +13,28 @@ import {
   ChevronDown,
   ChevronUp
 } from 'lucide-react';
-import { PatientRecord } from '../types/dialysis';
+import { PatientRecord, LabScheduleScope } from '../types/dialysis';
 import { getEffectivePatientRecommendation } from '../services/clinicalRules';
 
 interface DashboardStatsProps {
   patients: PatientRecord[];
+  selectedMonth?: string;
+  activeMonthMode?: LabScheduleScope;
 }
 
-export const DashboardStats: React.FC<DashboardStatsProps> = ({ patients }) => {
+export const DashboardStats: React.FC<DashboardStatsProps> = ({ patients, selectedMonth, activeMonthMode }) => {
   const [showLogistics, setShowLogistics] = useState(false);
   const totalPatients = patients.length;
 
   // Pasien transfusi
-  const rawatInap2Bag = patients.filter((p) => getEffectivePatientRecommendation(p).category === 'TRANSFUSI_2_RAWAT_INAP');
-  const transfusi1Bag = patients.filter((p) => getEffectivePatientRecommendation(p).category === 'TRANSFUSI_1_KANTONG');
+  const rawatInap2Bag = patients.filter((p) => getEffectivePatientRecommendation(p, selectedMonth, activeMonthMode).category === 'TRANSFUSI_2_RAWAT_INAP');
+  const transfusi1Bag = patients.filter((p) => getEffectivePatientRecommendation(p, selectedMonth, activeMonthMode).category === 'TRANSFUSI_1_KANTONG');
   const totalBagsPrNeeded = (rawatInap2Bag.length * 2) + transfusi1Bag.length;
 
   // Pasien EPO
-  const epo4x = patients.filter((p) => getEffectivePatientRecommendation(p).category === 'EPO_4X_2000');
-  const epo1x = patients.filter((p) => getEffectivePatientRecommendation(p).category === 'EPO_1X_2000');
-  const totalEpoVialsNeeded = patients.reduce((sum, p) => sum + (getEffectivePatientRecommendation(p).totalEpoVials || 0), 0);
+  const epo4x = patients.filter((p) => getEffectivePatientRecommendation(p, selectedMonth, activeMonthMode).category === 'EPO_4X_2000');
+  const epo1x = patients.filter((p) => getEffectivePatientRecommendation(p, selectedMonth, activeMonthMode).category === 'EPO_1X_2000');
+  const totalEpoVialsNeeded = patients.reduce((sum, p) => sum + (getEffectivePatientRecommendation(p, selectedMonth, activeMonthMode).totalEpoVials || 0), 0);
 
   // Hitung berapa dosis yang sudah diberikan (dari rekaman harian & mingguan)
   let administeredDoses = 0;
@@ -52,8 +54,8 @@ export const DashboardStats: React.FC<DashboardStatsProps> = ({ patients }) => {
     administeredDoses += Math.max(countInDaily, countInWeeks);
   });
 
-  const holdEpo = patients.filter((p) => getEffectivePatientRecommendation(p).category === 'HOLD_EVALUASI');
-  const pendingHbPatients = patients.filter((p) => getEffectivePatientRecommendation(p).category === 'MENUNGGU_HASIL_LAB');
+  const holdEpo = patients.filter((p) => getEffectivePatientRecommendation(p, selectedMonth, activeMonthMode).category === 'HOLD_EVALUASI');
+  const pendingHbPatients = patients.filter((p) => getEffectivePatientRecommendation(p, selectedMonth, activeMonthMode).category === 'MENUNGGU_HASIL_LAB');
 
   const progressPercent = totalEpoVialsNeeded > 0 
     ? Math.round((administeredDoses / totalEpoVialsNeeded) * 100) 

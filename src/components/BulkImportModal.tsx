@@ -410,7 +410,7 @@ RM-03304\tNy. Endang Rahayu\tRabu - Sabtu\tShift 2 (Siang)\t12.8\t${selectedMont
                 Input Data Pasien Massal
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Salin-tempel langsung dari Excel / Google Sheets atau unggah berkas CSV
+                Salin-tempel langsung dari Excel atau unggah berkas CSV
               </p>
             </div>
           </div>
@@ -434,7 +434,7 @@ RM-03304\tNy. Endang Rahayu\tRabu - Sabtu\tShift 2 (Siang)\t12.8\t${selectedMont
             }`}
           >
             <ClipboardPaste className="w-3.5 h-3.5" />
-            <span>1. Salin-Tempel Excel / Sheets</span>
+            <span>1. Salin-Tempel Tabel Excel</span>
           </button>
 
           <button

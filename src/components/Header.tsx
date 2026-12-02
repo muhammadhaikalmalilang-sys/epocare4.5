@@ -1,5 +1,4 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { User } from 'firebase/auth';
 import { 
   Activity, 
   FileSpreadsheet, 
@@ -20,14 +19,12 @@ import {
   ChevronRight,
   ChevronDown,
   Download,
-  Syringe
+  Syringe,
+  Database
 } from 'lucide-react';
-import { SpreadsheetConfig } from '../types/dialysis';
-import { OFFICIAL_SPREADSHEET_URL } from '../services/googleSheets';
+import { SupabaseStatusResponse } from '../services/supabaseSync';
 
 interface HeaderProps {
-  user: User | null;
-  spreadsheetConfig: SpreadsheetConfig | null;
   selectedMonth: string;
   onMonthChange: (month: string) => void;
   onOpenSyncModal: () => void;
@@ -40,19 +37,13 @@ interface HeaderProps {
   onOpenAddPatientModal: () => void;
   onOpenBulkImportModal: () => void;
   onOpenWorkflowGuide?: () => void;
-  onSignIn: () => void;
-  onSignOut: () => void;
   isSyncing: boolean;
-  isLoggingIn: boolean;
   pendingHbCount?: number;
   scheduledLabCount?: number;
-  autoSyncEnabled?: boolean;
-  onToggleAutoSync?: () => void;
+  supabaseStatus?: SupabaseStatusResponse | null;
 }
 
 export const Header: React.FC<HeaderProps> = ({
-  user,
-  spreadsheetConfig,
   selectedMonth,
   onMonthChange,
   onOpenSyncModal,
@@ -65,26 +56,13 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenAddPatientModal,
   onOpenBulkImportModal,
   onOpenWorkflowGuide,
-  onSignIn,
-  onSignOut,
   isSyncing,
-  isLoggingIn,
   pendingHbCount,
   scheduledLabCount,
-  autoSyncEnabled = true,
-  onToggleAutoSync,
+  supabaseStatus,
 }) => {
-  const isConnected = Boolean(
-    spreadsheetConfig?.appsScriptUrl || 
-    (spreadsheetConfig?.spreadsheetId && spreadsheetConfig.spreadsheetId !== 'appsscript-connected')
-  );
-
-  // URL Google Sheets untuk tombol "Buka Sheet"
-  const googleSheetUrl =
-    spreadsheetConfig?.spreadsheetUrl ||
-    (spreadsheetConfig?.spreadsheetId && spreadsheetConfig.spreadsheetId !== 'appsscript-connected'
-      ? `https://docs.google.com/spreadsheets/d/${spreadsheetConfig.spreadsheetId}/edit`
-      : OFFICIAL_SPREADSHEET_URL);
+  const isSupabaseReady = Boolean(supabaseStatus?.configured && supabaseStatus?.schemaReady);
+  const isSupabaseConnected = Boolean(supabaseStatus?.configured);
 
   // Format Bulan untuk Item 10: misal "Oktober 2026"
   const [yearStr, monthStr] = (selectedMonth || '2026-10').split('-');
@@ -287,22 +265,30 @@ export const Header: React.FC<HeaderProps> = ({
               )}
             </div>
 
-            {/* Google Sheets (Buka Modal Sinkronisasi Google Sheets) */}
+            {/* Status & Manajemen Database Supabase */}
             <button
               onClick={onOpenSyncModal}
               disabled={isSyncing}
               className={`h-8.5 inline-flex items-center gap-1.5 px-3 text-xs font-semibold rounded-lg border transition cursor-pointer shadow-xs backdrop-blur-xs ${
-                isConnected
-                  ? 'bg-emerald-950/70 text-emerald-200 border-emerald-600/60 hover:bg-emerald-900/80'
+                isSupabaseReady
+                  ? 'bg-emerald-950/70 text-emerald-200 border-emerald-500/60 hover:bg-emerald-900/80'
+                  : isSupabaseConnected
+                  ? 'bg-amber-950/60 text-amber-200 border-amber-500/60 hover:bg-amber-900/70'
                   : 'bg-rose-950/50 text-rose-200 border-rose-700/60 hover:bg-rose-950/80'
               }`}
-              title="Pengaturan dan status sinkronisasi Google Sheets"
+              title={
+                isSupabaseReady
+                  ? `Database Supabase Aktif (${supabaseStatus?.totalRows || 0} data tersimpan) • Klik untuk Status & Sinkronisasi`
+                  : isSupabaseConnected
+                  ? 'Supabase terhubung, namun tabel schema belum dibuat — klik untuk setup'
+                  : 'Database Supabase belum dikonfigurasi — klik untuk melihat status & panduan setup'
+              }
             >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              <span>GOOGLE SHEET</span>
+              <Database className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span>SUPABASE DB</span>
               {isSyncing ? (
                 <RefreshCw className="w-3 h-3 animate-spin text-emerald-400 shrink-0" />
-              ) : isConnected ? (
+              ) : isSupabaseReady ? (
                 <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
               ) : (
                 <AlertCircle className="w-3 h-3 text-amber-400 shrink-0" />
