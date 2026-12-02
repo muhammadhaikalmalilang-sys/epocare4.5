@@ -91,8 +91,20 @@ GRANT ALL PRIVILEGES ON TABLE public.epocare_app_config TO service_role;`;
 export async function fetchSupabaseStatus(): Promise<SupabaseStatusResponse | null> {
   try {
     const res = await fetch('/api/supabase/status');
+    const contentType = res.headers.get('content-type') || '';
     const data = await res.json().catch(() => null);
-    if (!data || typeof data !== 'object') return null;
+    if (!data || typeof data !== 'object') {
+      return {
+        ok: false,
+        projectId: '',
+        supabaseUrl: '',
+        configured: false,
+        schemaReady: false,
+        totalRows: 0,
+        months: [],
+        error: `Endpoint /api/supabase/status mengembalikan respons tidak valid (HTTP ${res.status}, ${contentType || 'unknown'}). Pastikan api/index.ts, api/[...route].ts, dan vercel.json terbaru sudah ter-deploy di Vercel.`,
+      };
+    }
     return {
       ok: Boolean(data.ok),
       projectId: String(data.projectId || ''),

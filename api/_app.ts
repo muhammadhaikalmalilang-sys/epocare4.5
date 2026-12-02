@@ -1,29 +1,42 @@
 import 'dotenv/config';
-import express, { type Express, type Request, type Response } from 'express';
+import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
-const SUPABASE_PROJECT_ID = (process.env.SUPABASE_PROJECT_ID || 'vpzvaenrcmlffhbmkdla').trim();
-const SUPABASE_URL = (process.env.SUPABASE_URL || `https://${SUPABASE_PROJECT_ID}.supabase.co`).trim();
-const SUPABASE_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
-const HAS_PUBLISHABLE_ONLY =
-  SUPABASE_KEY.startsWith('sb_publishable_') ||
-  (!SUPABASE_KEY && Boolean((process.env.SUPABASE_ANON_KEY || '').trim()));
+function getSupabaseEnv() {
+  const projectId = (process.env.SUPABASE_PROJECT_ID || 'vpzvaenrcmlffhbmkdla').trim();
+  const url = (process.env.SUPABASE_URL || `https://${projectId}.supabase.co`).trim();
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const anonKey = (process.env.SUPABASE_ANON_KEY || '').trim();
+  const hasPublishableOnly =
+    serviceKey.startsWith('sb_publishable_') || (!serviceKey && Boolean(anonKey));
 
-let supabaseClient: SupabaseClient | null = null;
+  return {
+    projectId,
+    url,
+    serviceKey,
+    hasPublishableOnly,
+  };
+}
+
+let cachedClient: SupabaseClient | null = null;
+let cachedClientKey = '';
 
 function getSupabaseClient(): SupabaseClient | null {
-  if (!SUPABASE_URL || !SUPABASE_KEY || SUPABASE_KEY.startsWith('sb_publishable_')) {
+  const { url, serviceKey } = getSupabaseEnv();
+  if (!url || !serviceKey || serviceKey.startsWith('sb_publishable_')) {
     return null;
   }
-  if (!supabaseClient) {
-    supabaseClient = createClient(SUPABASE_URL, SUPABASE_KEY, {
+  const cacheSig = `${url}::${serviceKey}`;
+  if (!cachedClient || cachedClientKey !== cacheSig) {
+    cachedClient = createClient(url, serviceKey, {
       auth: {
         persistSession: false,
         autoRefreshToken: false,
       },
     });
+    cachedClientKey = cacheSig;
   }
-  return supabaseClient;
+  return cachedClient;
 }
 
 const MONTH_REGEX = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -164,30 +177,40 @@ export function createApiApp(): Express {
   const app = express();
   app.use(express.json({ limit: '10mb' }));
 
+  // Normalisasi URL apabila Vercel rewrite menambahkan /api/index
+  app.use((req: Request, _res: Response, next: NextFunction) => {
+    if (req.url.startsWith('/api/index')) {
+      req.url = req.url.replace('/api/index', '/api') || '/api';
+    }
+    next();
+  });
+
   // Health check
   app.get('/api/health', (_req: Request, res: Response) => {
+    const env = getSupabaseEnv();
     const client = getSupabaseClient();
     res.json({
       ok: true,
-      projectId: SUPABASE_PROJECT_ID,
-      supabaseUrl: SUPABASE_URL,
+      projectId: env.projectId,
+      supabaseUrl: env.url,
       configured: Boolean(client),
     });
   });
 
   // Supabase database status & per-month summary
   app.get('/api/supabase/status', async (_req: Request, res: Response) => {
+    const env = getSupabaseEnv();
     const client = getSupabaseClient();
     if (!client) {
       return res.json({
         ok: true,
-        projectId: SUPABASE_PROJECT_ID,
-        supabaseUrl: SUPABASE_URL,
+        projectId: env.projectId,
+        supabaseUrl: env.url,
         configured: false,
         schemaReady: false,
         totalRows: 0,
         months: [],
-        ...(HAS_PUBLISHABLE_ONLY
+        ...(env.hasPublishableOnly
           ? {
               error:
                 'Kunci yang terpasang adalah Publishable/Anon Key (sb_publishable_...), bukan Secret / service_role key. Buka Supabase Dashboard > Project Settings > API Keys dan gunakan Secret key (sb_secret_... atau service_role) untuk SUPABASE_SERVICE_ROLE_KEY.',
@@ -214,8 +237,8 @@ export function createApiApp(): Express {
           if (isMissingTableError(pageRes.error)) {
             return res.json({
               ok: true,
-              projectId: SUPABASE_PROJECT_ID,
-              supabaseUrl: SUPABASE_URL,
+              projectId: env.projectId,
+              supabaseUrl: env.url,
               configured: true,
               schemaReady: false,
               totalRows: 0,
@@ -226,8 +249,8 @@ export function createApiApp(): Express {
           console.error('Supabase status error:', pageRes.error.message);
           return res.status(isPermDenied ? 403 : 500).json({
             ok: false,
-            projectId: SUPABASE_PROJECT_ID,
-            supabaseUrl: SUPABASE_URL,
+            projectId: env.projectId,
+            supabaseUrl: env.url,
             configured: true,
             schemaReady: false,
             totalRows: 0,
@@ -274,8 +297,8 @@ export function createApiApp(): Express {
 
       return res.json({
         ok: true,
-        projectId: SUPABASE_PROJECT_ID,
-        supabaseUrl: SUPABASE_URL,
+        projectId: env.projectId,
+        supabaseUrl: env.url,
         configured: true,
         schemaReady: true,
         totalRows: allPatientRows.length,
@@ -285,8 +308,8 @@ export function createApiApp(): Express {
       console.error('Supabase GET /api/supabase/status error:', err);
       return res.status(500).json({
         ok: false,
-        projectId: SUPABASE_PROJECT_ID,
-        supabaseUrl: SUPABASE_URL,
+        projectId: env.projectId,
+        supabaseUrl: env.url,
         configured: true,
         schemaReady: false,
         totalRows: 0,
@@ -298,6 +321,7 @@ export function createApiApp(): Express {
 
   // Get all patients & monthly settings for a month
   app.get('/api/supabase/patients', async (req: Request, res: Response) => {
+    const env = getSupabaseEnv();
     const month = req.query.month;
     if (!isValidMonth(month)) {
       return res.status(400).json({ error: 'Parameter month harus berformat YYYY-MM.' });
@@ -308,7 +332,7 @@ export function createApiApp(): Express {
       return res.json({
         configured: false,
         schemaReady: false,
-        projectId: SUPABASE_PROJECT_ID,
+        projectId: env.projectId,
         patients: [],
         labScheduleMode: null,
       });
@@ -333,7 +357,7 @@ export function createApiApp(): Express {
           return res.json({
             configured: true,
             schemaReady: false,
-            projectId: SUPABASE_PROJECT_ID,
+            projectId: env.projectId,
             patients: [],
             labScheduleMode: null,
           });
@@ -353,7 +377,7 @@ export function createApiApp(): Express {
       return res.json({
         configured: true,
         schemaReady: true,
-        projectId: SUPABASE_PROJECT_ID,
+        projectId: env.projectId,
         patients: (patientsRes.data || []).map((row) => fromDbRow(row as Record<string, unknown>)),
         labScheduleMode,
       });
