@@ -17,6 +17,7 @@ import { LabScheduleModal } from './components/LabScheduleModal';
 import { ExportExcelModal } from './components/ExportExcelModal';
 import { WorkflowGuideModal } from './components/WorkflowGuideModal';
 import { EpoSchedulePrintModal } from './components/EpoSchedulePrintModal';
+import { AnnualHbModal } from './components/AnnualHbModal';
 import { PatientRecord, DoseStatus, HDDaySchedule, LabSchedule, LabScheduleScope, isSelectiveHbCandidate } from './types/dialysis';
 import { calculateClinicalRecommendation, generateDefaultWeeks, isDemoPatient, sortPatientsAlphabetically } from './services/clinicalRules';
 import { 
@@ -110,10 +111,23 @@ export const normalizePatientsForMonth = (
       }
       seenIds.add(currentId);
 
+      const directHb =
+        typeof p.hbValue === 'number' && !Number.isNaN(p.hbValue) && p.hbValue > 0
+          ? p.hbValue
+          : 0;
+      const finishedLabHb =
+        directHb <= 0 &&
+        p.labSchedule?.status === 'Selesai' &&
+        typeof p.labSchedule.resultHb === 'number' &&
+        p.labSchedule.resultHb > 0
+          ? Number(p.labSchedule.resultHb)
+          : 0;
+      const normalizedHb = directHb > 0 ? directHb : finishedLabHb;
+
       // Sinkronisasi status Cek Hb Pilihan: HANYA nilai Hb <= 8.9 mg/dl yang masuk Cek Hb Pilihan
       const refHb = (typeof p.prevHbValue === 'number' && p.prevHbValue > 0)
         ? Number(p.prevHbValue.toFixed(1))
-        : (p.hbValue > 0 ? Number(p.hbValue.toFixed(1)) : undefined);
+        : (normalizedHb > 0 ? Number(normalizedHb.toFixed(1)) : undefined);
 
       let isSelective = p.isSelectiveHb;
       let labSchedule = p.labSchedule;
@@ -196,10 +210,55 @@ export const normalizePatientsForMonth = (
         }
       }
 
-      // Sinkronisasi rekomendasi pasien HD 1x/2 minggu
+      // Sinkronisasi rekomendasi klinis dengan nilai Hb efektif bulan berjalan
       let recommendation = p.recommendation;
-      if (p.hdFrequency === '1 kali / 2 minggu' && recommendation?.category === 'EPO_4X_2000' && recommendation.totalEpoVials !== 2) {
-        recommendation = calculateClinicalRecommendation(p.hbValue, p.hdFrequency);
+      if (normalizedHb > 0) {
+        const expectedReco = calculateClinicalRecommendation(normalizedHb, p.hdFrequency);
+        if (
+          !recommendation ||
+          recommendation.category !== expectedReco.category ||
+          (p.hdFrequency === '1 kali / 2 minggu' &&
+            expectedReco.category === 'EPO_4X_2000' &&
+            recommendation.totalEpoVials !== 2)
+        ) {
+          recommendation = expectedReco;
+        }
+      } else if (
+        p.hdFrequency === '1 kali / 2 minggu' &&
+        recommendation?.category === 'EPO_4X_2000' &&
+        recommendation.totalEpoVials !== 2
+      ) {
+        recommendation = calculateClinicalRecommendation(normalizedHb, p.hdFrequency);
+      }
+
+      if (
+        dailyRecords &&
+        Object.keys(dailyRecords).length > 0 &&
+        (recommendation?.category === 'TRANSFUSI_2_RAWAT_INAP' ||
+          recommendation?.category === 'TRANSFUSI_1_KANTONG' ||
+          recommendation?.category === 'HOLD_EVALUASI' ||
+          recommendation?.category === 'MENUNGGU_HASIL_LAB')
+      ) {
+        const cleanedDaily = { ...dailyRecords };
+        let cleanedChanged = false;
+        for (const [dKey, rec] of Object.entries(cleanedDaily)) {
+          if (
+            rec &&
+            rec.status === 'Belum' &&
+            !rec.customCellText &&
+            !rec.isHbUpdateDate &&
+            !(typeof rec.updatedHbValue === 'number' && rec.updatedHbValue > 0) &&
+            !rec.postponedFromDate &&
+            !rec.rescheduledFromDate &&
+            !rec.rescheduledToDate
+          ) {
+            delete cleanedDaily[parseInt(dKey, 10)];
+            cleanedChanged = true;
+          }
+        }
+        if (cleanedChanged) {
+          dailyRecords = cleanedDaily;
+        }
       }
 
       let weeks = p.weeks;
@@ -360,6 +419,7 @@ export const normalizePatientsForMonth = (
       return {
         ...p,
         id: currentId,
+        hbValue: normalizedHb,
         monthPeriod: targetMonth,
         clinicalNotes: note,
         isSelectiveHb: isSelective,
@@ -396,6 +456,7 @@ export default function App() {
   const [isLabScheduleModalOpen, setIsLabScheduleModalOpen] = useState(false);
   const [isExportExcelModalOpen, setIsExportExcelModalOpen] = useState(false);
   const [isWorkflowGuideOpen, setIsWorkflowGuideOpen] = useState(false);
+  const [isAnnualHbModalOpen, setIsAnnualHbModalOpen] = useState(false);
   const [exportExcelTarget, setExportExcelTarget] = useState<HDDaySchedule | 'ALL'>('ALL');
   const [activeSheetTab, setActiveSheetTab] = useState<HDDaySchedule | 'ALL'>(() => getActiveHDDaySchedule());
 
@@ -631,13 +692,26 @@ export default function App() {
         return;
       }
 
-      const prevMonthMap = new Map<string, number>();
+      const prevMonthByRm = new Map<string, number>();
+      const prevMonthById = new Map<string, number>();
+      const prevMonthByName = new Map<string, number>();
+      const hasPrevMonthData = Boolean(prevSupaRes?.patients && prevSupaRes.patients.length > 0);
       if (prevSupaRes?.patients) {
         prevSupaRes.patients.forEach((pp) => {
-          const key = (pp.noRm || pp.id || '').toLowerCase().trim();
-          if (key && typeof pp.hbValue === 'number' && pp.hbValue > 0) {
-            prevMonthMap.set(key, pp.hbValue);
-          }
+          const effPrev =
+            typeof pp.hbValue === 'number' && pp.hbValue > 0
+              ? pp.hbValue
+              : pp.labSchedule?.status === 'Selesai' &&
+                typeof pp.labSchedule.resultHb === 'number' &&
+                pp.labSchedule.resultHb > 0
+              ? pp.labSchedule.resultHb
+              : 0;
+          const rmKey = (pp.noRm || '').toLowerCase().trim();
+          const idKey = (pp.id || '').toLowerCase().trim();
+          const nameKey = (pp.name || '').replace(/\s+/g, ' ').toLowerCase().trim();
+          if (rmKey && rmKey !== '-') prevMonthByRm.set(rmKey, effPrev);
+          if (idKey) prevMonthById.set(idKey, effPrev);
+          if (nameKey) prevMonthByName.set(nameKey, effPrev);
         });
       }
 
@@ -650,17 +724,24 @@ export default function App() {
           p.lastHdDate
         ).dateString;
 
-        const key = (p.noRm || p.id || '').toLowerCase().trim();
+        const rmKey = (p.noRm || '').toLowerCase().trim();
+        const idKey = (p.id || '').toLowerCase().trim();
+        const nameKey = (p.name || '').replace(/\s+/g, ' ').toLowerCase().trim();
+        const matchedPrev =
+          (rmKey && rmKey !== '-' && prevMonthByRm.has(rmKey) ? prevMonthByRm.get(rmKey) : undefined) ??
+          (idKey && prevMonthById.has(idKey) ? prevMonthById.get(idKey) : undefined) ??
+          (nameKey && prevMonthByName.has(nameKey) ? prevMonthByName.get(nameKey) : undefined);
+
         let priorHb = 0;
-        if (prevMonthMap.has(key)) {
-          priorHb = prevMonthMap.get(key) || 0;
-        } else if (p.monthPeriod === prevMonthStr && typeof p.hbValue === 'number' && p.hbValue > 0) {
-          priorHb = p.hbValue;
-        } else if (typeof p.prevHbValue === 'number' && p.prevHbValue > 0) {
+        if (matchedPrev !== undefined) {
+          priorHb = matchedPrev;
+        } else if (!hasPrevMonthData && p.monthPeriod === prevMonthStr) {
+          priorHb = typeof p.hbValue === 'number' && p.hbValue > 0 ? p.hbValue : 0;
+        } else if (!hasPrevMonthData && typeof p.prevHbValue === 'number' && p.prevHbValue > 0) {
           priorHb = p.prevHbValue;
         }
 
-        const isCandidate = (priorHb > 0 && priorHb < 9.0) || isSelectiveHbCandidate(p);
+        const isCandidate = (priorHb > 0 && priorHb < 9.0) || isSelectiveHbCandidate({ ...p, prevHbValue: priorHb });
 
         if (scope === 'SELURUH') {
           const reco = calculateClinicalRecommendation(0, p.hdFrequency);
@@ -668,7 +749,7 @@ export default function App() {
           return {
             ...p,
             hbValue: 0,
-            prevHbValue: priorHb > 0 ? priorHb : p.prevHbValue,
+            prevHbValue: priorHb,
             hbDate: targetFirstDate,
             monthPeriod: newMonth,
             recommendation: reco,
@@ -713,7 +794,7 @@ export default function App() {
             return {
               ...p,
               hbValue: 0,
-              prevHbValue: priorHb > 0 ? priorHb : p.prevHbValue,
+              prevHbValue: priorHb,
               hbDate: targetFirstDate,
               monthPeriod: newMonth,
               recommendation: reco,
@@ -1387,7 +1468,8 @@ export default function App() {
           weeks = mergedWeeks;
         }
 
-        const prevHb = patient.hbValue > 0 ? patient.hbValue : (patient.prevHbValue || 0);
+        // Pertahankan prevHbValue sebagai nilai HB bulan kalender sebelumnya (riwayat evaluasi tengah bulan tersimpan di dailyRecords)
+        const prevHb = typeof patient.prevHbValue === 'number' && patient.prevHbValue > 0 ? patient.prevHbValue : 0;
 
         const computedOverallStatus: 'Menunggu' | 'Berjalan' | 'Selesai' | 'Perlu Perhatian' = 
           validHb === 0 ? 'Menunggu' : reco.category === 'TRANSFUSI_2_RAWAT_INAP' ? 'Perlu Perhatian' : 'Berjalan';
@@ -1503,8 +1585,31 @@ export default function App() {
       const reco = calculateClinicalRecommendation(validHb, patient.hdFrequency);
       const isCategoryChanged = reco.category !== patient.recommendation.category;
       
-      // PERTAHANKAN TERAPI YANG SUDAH DILAKUKAN SEBELUMNYA (TIDAK BOLEH DIRESET/DIHAPUS):
+      // PERTAHANKAN TERAPI YANG SUDAH DILAKUKAN SEBELUMNYA (TIDAK BOLEH DIRESET/DIHAPUS),
+      // tetapi bersihkan entri kosong status 'Belum' yang usang apabila kategori berubah atau masuk protokol Non-EPO:
       const dailyRecords = patient.dailyRecords ? { ...patient.dailyRecords } : {};
+      if (
+        isCategoryChanged ||
+        reco.category === 'TRANSFUSI_2_RAWAT_INAP' ||
+        reco.category === 'TRANSFUSI_1_KANTONG' ||
+        reco.category === 'HOLD_EVALUASI' ||
+        reco.category === 'MENUNGGU_HASIL_LAB'
+      ) {
+        for (const [dKey, rec] of Object.entries(dailyRecords)) {
+          if (
+            rec &&
+            rec.status === 'Belum' &&
+            !rec.customCellText &&
+            !rec.isHbUpdateDate &&
+            !(typeof rec.updatedHbValue === 'number' && rec.updatedHbValue > 0) &&
+            !rec.postponedFromDate &&
+            !rec.rescheduledFromDate &&
+            !rec.rescheduledToDate
+          ) {
+            delete dailyRecords[parseInt(dKey, 10)];
+          }
+        }
+      }
 
       let weeks = patient.weeks;
       if (isCategoryChanged) {
@@ -1533,13 +1638,10 @@ export default function App() {
         weeks = mergedWeeks;
       }
 
-      // PENTING (Runtutan 3 & 4):
-      // Catat nilai Hb bulan sebelumnya sebagai riwayat prevHbValue jika nilai Hb diperbarui
-      const prevHb = (patient.hbValue > 0 && patient.hbValue !== validHb)
-        ? patient.hbValue 
-        : (patient.prevHbValue !== undefined && patient.prevHbValue > 0 ? patient.prevHbValue : (patient.hbValue > 0 ? patient.hbValue : 0));
+      // PENTING: prevHbValue adalah nilai HB bulan kalender SEBELUMNYA, jangan timpa dengan HB bulan berjalan!
+      const prevHb = typeof patient.prevHbValue === 'number' && patient.prevHbValue > 0 ? patient.prevHbValue : 0;
 
-      const isSelective = (prevHb > 0 && prevHb < 9.0) || isSelectiveHbCandidate(patient);
+      const isSelective = (prevHb > 0 && prevHb < 9.0) || isSelectiveHbCandidate({ ...patient, prevHbValue: prevHb });
 
       let updatedLabSchedule = patient.labSchedule;
       if (validHb > 0) {
@@ -1683,9 +1785,11 @@ export default function App() {
 
       const priorHb = (typeof p.hbValue === 'number' && p.hbValue > 0)
         ? p.hbValue
-        : (typeof p.prevHbValue === 'number' && p.prevHbValue > 0 ? p.prevHbValue : 0);
+        : (p.labSchedule?.status === 'Selesai' && typeof p.labSchedule.resultHb === 'number' && p.labSchedule.resultHb > 0
+          ? p.labSchedule.resultHb
+          : 0);
 
-      const isCandidate = (priorHb > 0 && priorHb < 9.0) || isSelectiveHbCandidate(p);
+      const isCandidate = (priorHb > 0 && priorHb < 9.0) || isSelectiveHbCandidate({ ...p, prevHbValue: priorHb });
 
       if (effectiveScope === 'SELURUH') {
         const reco = calculateClinicalRecommendation(0, p.hdFrequency);
@@ -1693,7 +1797,7 @@ export default function App() {
         return {
           ...p,
           hbValue: 0,
-          prevHbValue: priorHb > 0 ? priorHb : p.prevHbValue,
+          prevHbValue: priorHb,
           hbDate: targetFirstDate,
           monthPeriod: effectiveTargetMonth,
           recommendation: reco,
@@ -1738,7 +1842,7 @@ export default function App() {
           return {
             ...p,
             hbValue: 0,
-            prevHbValue: priorHb > 0 ? priorHb : p.prevHbValue,
+            prevHbValue: priorHb,
             hbDate: targetFirstDate,
             monthPeriod: effectiveTargetMonth,
             recommendation: reco,
@@ -1817,6 +1921,7 @@ export default function App() {
           onMonthChange={handleMonthChange}
           onOpenSyncModal={() => setIsSyncModalOpen(true)}
           onOpenMonthlyHbModal={() => setIsMonthlyHbModalOpen(true)}
+          onOpenAnnualHbModal={() => setIsAnnualHbModalOpen(true)}
           onOpenLabScheduleModal={() => setIsLabScheduleModalOpen(true)}
           onOpenCalculatorModal={() => setIsCalculatorModalOpen(true)}
           onOpenPrintModal={() => setIsPrintModalOpen(true)}
@@ -2095,6 +2200,16 @@ export default function App() {
         onClose={() => setIsWorkflowGuideOpen(false)}
         onOpenMonthlyHbModal={() => setIsMonthlyHbModalOpen(true)}
         onOpenLabScheduleModal={() => setIsLabScheduleModalOpen(true)}
+      />
+
+      <AnnualHbModal
+        isOpen={isAnnualHbModalOpen}
+        onClose={() => setIsAnnualHbModalOpen(false)}
+        initialYear={selectedMonth.slice(0, 4)}
+        onSelectMonth={(month) => {
+          setIsAnnualHbModalOpen(false);
+          void handleMonthChange(month);
+        }}
       />
 
     </div>

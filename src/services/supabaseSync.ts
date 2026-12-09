@@ -328,3 +328,72 @@ export async function saveMonthlySettingToSupabase(
     };
   }
 }
+
+export interface AnnualHbMonthEntry {
+  hbValue: number;
+  hbDate?: string;
+}
+
+export interface AnnualHbPatientRow {
+  id: string;
+  noRm: string;
+  name: string;
+  scheduleDay: string;
+  scheduleShift: string;
+  patientStatus: string;
+  hdFrequency: string;
+  doctorInCharge: string;
+  months: Record<string, AnnualHbMonthEntry>;
+}
+
+export interface SupabaseAnnualHbResponse {
+  ok: boolean;
+  configured: boolean;
+  schemaReady: boolean;
+  projectId: string;
+  year: string;
+  availableYears: string[];
+  patients: AnnualHbPatientRow[];
+  error?: string;
+}
+
+export async function fetchAnnualHbFromSupabase(year: string): Promise<SupabaseAnnualHbResponse> {
+  try {
+    const res = await fetch(`/api/supabase/hb-annual?year=${encodeURIComponent(year)}`);
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || typeof data !== 'object') {
+      return {
+        ok: false,
+        configured: true,
+        schemaReady: true,
+        projectId: '',
+        year,
+        availableYears: [year],
+        patients: [],
+        error: data?.error || `Gagal memuat data HB tahun ${year} (HTTP ${res.status}).`,
+      };
+    }
+    return {
+      ok: Boolean(data.ok),
+      configured: Boolean(data.configured),
+      schemaReady: Boolean(data.schemaReady),
+      projectId: String(data.projectId || ''),
+      year: String(data.year || year),
+      availableYears: Array.isArray(data.availableYears) ? data.availableYears : [year],
+      patients: Array.isArray(data.patients) ? data.patients : [],
+      error: typeof data.error === 'string' ? data.error : undefined,
+    };
+  } catch (err) {
+    console.warn('Annual HB fetch failed:', err);
+    return {
+      ok: false,
+      configured: false,
+      schemaReady: false,
+      projectId: '',
+      year,
+      availableYears: [year],
+      patients: [],
+      error: 'Koneksi ke server Supabase terputus saat memuat data HB tahunan.',
+    };
+  }
+}

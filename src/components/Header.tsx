@@ -20,7 +20,8 @@ import {
   ChevronDown,
   Download,
   Syringe,
-  Database
+  Database,
+  CalendarRange
 } from 'lucide-react';
 import { SupabaseStatusResponse } from '../services/supabaseSync';
 
@@ -29,6 +30,7 @@ interface HeaderProps {
   onMonthChange: (month: string) => void;
   onOpenSyncModal: () => void;
   onOpenMonthlyHbModal: () => void;
+  onOpenAnnualHbModal: () => void;
   onOpenLabScheduleModal: () => void;
   onOpenCalculatorModal: () => void;
   onOpenPrintModal: () => void;
@@ -48,6 +50,7 @@ export const Header: React.FC<HeaderProps> = ({
   onMonthChange,
   onOpenSyncModal,
   onOpenMonthlyHbModal,
+  onOpenAnnualHbModal,
   onOpenLabScheduleModal,
   onOpenCalculatorModal,
   onOpenPrintModal,
@@ -159,7 +162,7 @@ export const Header: React.FC<HeaderProps> = ({
             {/* 3. NILAI HB */}
             <button
               onClick={onOpenMonthlyHbModal}
-              className="h-8.5 inline-flex items-center gap-1.5 px-3 text-xs font-semibold rounded-lg text-white bg-rose-700 hover:bg-rose-600 active:bg-rose-800 border border-rose-500/60 shadow-xs transition cursor-pointer"
+              className="h-8.5 inline-flex items-center gap-1.5 px-3 text-xs font-semibold rounded-lg text-white bg-rose-700 hover:bg-rose-600 active:bg-rose-800 border border-rose-500/60 shadow-xs transition cursor-pointer whitespace-nowrap shrink-0"
               title="Input / Perbarui Nilai Hb Laboratorium Awal Bulan Seluruh Pasien"
             >
               <Droplet className="w-3.5 h-3.5 fill-white text-white shrink-0" />
@@ -169,6 +172,16 @@ export const Header: React.FC<HeaderProps> = ({
                   {pendingHbCount}
                 </span>
               )}
+            </button>
+
+            {/* 3b. Data HB / Tahun */}
+            <button
+              onClick={onOpenAnnualHbModal}
+              className="h-8.5 inline-flex items-center gap-1.5 px-3 text-xs font-semibold rounded-lg text-white bg-rose-950/60 hover:bg-rose-900/80 active:bg-rose-950 border border-rose-500/60 shadow-xs transition cursor-pointer whitespace-nowrap shrink-0"
+              title="Lihat Rekap Data HB Pasien dalam Satu Tahun Penuh (Januari - Desember)"
+            >
+              <CalendarRange className="w-3.5 h-3.5 text-rose-200 shrink-0" />
+              <span>Data HB / Tahun</span>
             </button>
 
             {/* 4. Kalkulator */}

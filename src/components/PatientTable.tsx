@@ -322,7 +322,7 @@ export const PatientTable: React.FC<PatientTableProps> = ({
 
   filteredPatients.forEach((patient) => {
     for (let d = 1; d <= monthInfo.daysInMonth; d++) {
-      const info = getDateDoseDisplayInfo(patient, d, monthInfo);
+      const info = getDateDoseDisplayInfo(patient, d, monthInfo, activeMonthMode);
       if (info.isHD) {
         if (!info.rescheduledToDate) {
           dailyTotal[d - 1]++;
@@ -447,15 +447,15 @@ export const PatientTable: React.FC<PatientTableProps> = ({
 
         {/* Nilai HB Bulan Sebelumnya (HB + Nama Bulan Lalu) */}
         {(() => {
-          const prevHbVal = (typeof patient.prevHbValue === 'number' && patient.prevHbValue > 0)
-            ? patient.prevHbValue
-            : undefined;
+          const prevHbVal = (typeof patient.prevHbValue === 'number' && !isNaN(patient.prevHbValue) && patient.prevHbValue > 0)
+            ? Number(patient.prevHbValue.toFixed(1))
+            : 0;
           return (
             <td 
               className="py-1 px-1 text-center font-mono text-[10.5px] font-bold min-w-[80px] bg-slate-50/50 dark:bg-slate-850/50"
-              title={`Nilai HB ${prevMonthName}: ${prevHbVal && prevHbVal > 0 ? `${prevHbVal.toFixed(1)} g/dL` : 'Belum tercatat'}`}
+              title={`Nilai HB ${prevMonthName}: ${prevHbVal > 0 ? `${prevHbVal.toFixed(1)} g/dL` : '0.0 g/dL (Belum tercatat)'}`}
             >
-              {prevHbVal && prevHbVal > 0 ? (
+              {prevHbVal > 0 ? (
                 <span className="text-slate-700 dark:text-slate-300">
                   {prevHbVal.toFixed(1)}
                 </span>
@@ -468,8 +468,8 @@ export const PatientTable: React.FC<PatientTableProps> = ({
 
         {/* Hb Bulan Berjalan (HB + Nama Bulan Aktif) */}
         {(() => {
-          const displayHb = typeof patient.hbValue === 'number' && !isNaN(patient.hbValue) && patient.hbValue > 0
-            ? Number(patient.hbValue.toFixed(1))
+          const displayHb = typeof effectiveHb === 'number' && !isNaN(effectiveHb) && effectiveHb > 0
+            ? Number(effectiveHb.toFixed(1))
             : 0;
           const { cellClass, colorClass, protocolName } = getHbProtocolStyle(displayHb);
           return (
@@ -497,7 +497,7 @@ export const PatientTable: React.FC<PatientTableProps> = ({
 
         {/* Kolom Tanggal Sebulan Penuh (Ukuran Lega & Nyaman Dilihat: min-w-[48px] max-w-[54px], Tinggi h-8.5 sm:h-9) */}
         {displayedDays.map((day) => {
-          const info = getDateDoseDisplayInfo(patient, day.dateNumber, monthInfo);
+          const info = getDateDoseDisplayInfo(patient, day.dateNumber, monthInfo, activeMonthMode);
           const cellWidthClass = 'w-[48px] min-w-[48px] max-w-[54px] p-0.5';
 
           if (!info.isHD) {
@@ -514,7 +514,7 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                   }`}
                   title={info.title || `Hari Bebas (Tgl ${day.dateNumber}) — Klik untuk reschedule tukar hari atau tambah sesi HD`}
                 >
-                  <HbUpdateBadge info={info} patientHb={patient.hbValue} />
+                  <HbUpdateBadge info={info} patientHb={effectiveHb} />
                   -
                 </button>
               </td>
@@ -533,7 +533,7 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                   }`}
                   title={`${info.title} — Klik untuk batalkan atau ganti tanggal reschedule`}
                 >
-                  <HbUpdateBadge info={info} patientHb={patient.hbValue} />
+                  <HbUpdateBadge info={info} patientHb={effectiveHb} />
                   <span className="text-[10px] font-black leading-tight text-white flex items-center justify-center gap-0.5">
                     <span>➔</span>
                     <span>Tgl {targetDate}</span>
@@ -557,7 +557,7 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                   }`}
                   title={`${info.title} — Klik untuk ubah tindakan / status`}
                 >
-                  <HbUpdateBadge info={info} patientHb={patient.hbValue} />
+                  <HbUpdateBadge info={info} patientHb={effectiveHb} />
                   <span className="text-[10px] font-black leading-tight text-white">
                     HD*
                   </span>
@@ -580,7 +580,7 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                   }`}
                   title={`${info.title} — Klik untuk ubah tindakan / status`}
                 >
-                  <HbUpdateBadge info={info} patientHb={patient.hbValue} />
+                  <HbUpdateBadge info={info} patientHb={effectiveHb} />
                   <span className="text-[10px] font-black leading-tight text-white">
                     PRC 2
                   </span>
@@ -601,7 +601,7 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                   }`}
                   title={`${info.title} — Klik untuk ubah tindakan / status`}
                 >
-                  <HbUpdateBadge info={info} patientHb={patient.hbValue} />
+                  <HbUpdateBadge info={info} patientHb={effectiveHb} />
                   <span className="text-[10px] font-black leading-tight text-white">
                     PRC 1
                   </span>
@@ -622,7 +622,7 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                   }`}
                   title={`${info.title} — Klik untuk ubah tindakan / status`}
                 >
-                  <HbUpdateBadge info={info} patientHb={patient.hbValue} />
+                  <HbUpdateBadge info={info} patientHb={effectiveHb} />
                   <span className="text-[10px] font-black leading-tight text-white">
                     4000
                   </span>
@@ -633,8 +633,8 @@ export const PatientTable: React.FC<PatientTableProps> = ({
           }
 
           if (info.cellCode === 'Cek') {
-            const isHbNotInput = !patient.hbValue || patient.hbValue <= 0;
-            const labStatus = patient.labSchedule?.status || (patient.hbValue > 0 ? 'Selesai' : 'Terjadwal');
+            const isHbNotInput = !effectiveHb || effectiveHb <= 0;
+            const labStatus = patient.labSchedule?.status || (effectiveHb > 0 ? 'Selesai' : 'Terjadwal');
             const isDone = labStatus === 'Selesai';
             const isPostponed = labStatus === 'Ditunda';
 
@@ -652,7 +652,7 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                   }`}
                   title={`${info.title} — Klik untuk ubah tindakan / status`}
                 >
-                  <HbUpdateBadge info={info} patientHb={patient.hbValue} />
+                  <HbUpdateBadge info={info} patientHb={effectiveHb} />
                   <span className={`text-[10px] font-black leading-tight tracking-tight ${isHbNotInput ? 'text-white' : 'text-blue-950 dark:text-blue-100'}`}>
                     🩸 Cek
                   </span>
@@ -686,7 +686,7 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                   }`}
                   title={`${info.title} — Klik tombol untuk ubah status`}
                 >
-                  <HbUpdateBadge info={info} patientHb={patient.hbValue} />
+                  <HbUpdateBadge info={info} patientHb={effectiveHb} />
                   <span className="text-[10px] leading-tight font-black flex items-center justify-center gap-0.5 text-white">
                     ✅ 2000
                   </span>
@@ -709,7 +709,7 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                   }`}
                   title={`${info.title} — Klik tombol untuk ubah status`}
                 >
-                  <HbUpdateBadge info={info} patientHb={patient.hbValue} />
+                  <HbUpdateBadge info={info} patientHb={effectiveHb} />
                   <span className="text-[10px] font-black leading-tight flex items-center justify-center gap-0.5 text-white">
                     ✕ Ditunda
                   </span>
@@ -736,7 +736,7 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                   }`}
                   title={`${info.title} — Klik tombol untuk ubah status`}
                 >
-                  <HbUpdateBadge info={info} patientHb={patient.hbValue} />
+                  <HbUpdateBadge info={info} patientHb={effectiveHb} />
                   <span className={`text-[10.5px] font-black leading-tight ${info.isCatchUp ? 'text-amber-950' : ''}`}>
                     2000
                   </span>
@@ -759,7 +759,7 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                   }`}
                   title={`${info.title} — Klik untuk ubah tindakan / status`}
                 >
-                  <HbUpdateBadge info={info} patientHb={patient.hbValue} />
+                  <HbUpdateBadge info={info} patientHb={effectiveHb} />
                   <span className="text-[10px] font-bold">Hold</span>
                   <span className="text-[7.5px] text-purple-700 font-medium mt-0.5">Tunda</span>
                 </button>
@@ -777,7 +777,7 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                 }`}
                 title={`${info.title} — Klik untuk ubah tindakan / status`}
               >
-                <HbUpdateBadge info={info} patientHb={patient.hbValue} />
+                <HbUpdateBadge info={info} patientHb={effectiveHb} />
                 <span className="text-[10px] font-bold leading-tight">
                   HD
                 </span>

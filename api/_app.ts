@@ -339,12 +339,25 @@ export function createApiApp(): Express {
     }
 
     try {
-      const [patientsRes, settingsRes] = await Promise.all([
+      const [yStr, mStr] = month.split('-');
+      let prevYear = Number(yStr);
+      let prevM = Number(mStr) - 1;
+      if (prevM < 1) {
+        prevM = 12;
+        prevYear -= 1;
+      }
+      const prevMonth = `${prevYear}-${String(prevM).padStart(2, '0')}`;
+
+      const [patientsRes, prevPatientsRes, settingsRes] = await Promise.all([
         client
           .from('epocare_patients')
           .select('*')
           .eq('month_period', month)
           .order('name', { ascending: true }),
+        client
+          .from('epocare_patients')
+          .select('id, no_rm, name, hb_value, lab_schedule')
+          .eq('month_period', prevMonth),
         client
           .from('epocare_monthly_settings')
           .select('lab_schedule_mode')
@@ -366,6 +379,56 @@ export function createApiApp(): Express {
         return res.status(500).json({ error: 'Gagal membaca data pasien dari Supabase.' });
       }
 
+      const prevRows = !prevPatientsRes.error && Array.isArray(prevPatientsRes.data)
+        ? (prevPatientsRes.data as Array<{
+            id?: unknown;
+            no_rm?: unknown;
+            name?: unknown;
+            hb_value?: unknown;
+            lab_schedule?: { status?: unknown; resultHb?: unknown } | null;
+          }>)
+        : [];
+      const hasPrevMonthRows = prevRows.length > 0;
+      const prevByRm = new Map<string, number>();
+      const prevById = new Map<string, number>();
+      const prevByName = new Map<string, number>();
+
+      for (const prow of prevRows) {
+        const pName = String(prow.name || '').trim();
+        const pRm = String(prow.no_rm || '').trim();
+        const pId = String(prow.id || '').trim();
+        if (
+          !pName ||
+          pId === 'pat--' ||
+          pRm === '-' ||
+          pName.toLowerCase().startsWith('(belum ada data') ||
+          pName.toLowerCase().startsWith('total ') ||
+          pName.toLowerCase() === 'nama pasien'
+        ) {
+          continue;
+        }
+        let pHb =
+          prow.hb_value !== null && prow.hb_value !== undefined && !Number.isNaN(Number(prow.hb_value))
+            ? Number(prow.hb_value)
+            : 0;
+        if (
+          pHb <= 0 &&
+          prow.lab_schedule &&
+          prow.lab_schedule.status === 'Selesai' &&
+          typeof prow.lab_schedule.resultHb === 'number' &&
+          prow.lab_schedule.resultHb > 0
+        ) {
+          pHb = Number(prow.lab_schedule.resultHb);
+        }
+        if (pRm && pRm !== '-') {
+          prevByRm.set(pRm.toLowerCase(), pHb);
+        }
+        if (pId) {
+          prevById.set(pId.toLowerCase(), pHb);
+        }
+        prevByName.set(pName.replace(/\s+/g, ' ').toLowerCase(), pHb);
+      }
+
       const labScheduleMode =
         !settingsRes.error &&
         settingsRes.data &&
@@ -374,15 +437,254 @@ export function createApiApp(): Express {
           ? settingsRes.data.lab_schedule_mode
           : null;
 
+      const patients = (patientsRes.data || []).map((row) => {
+        const patient = fromDbRow(row as Record<string, unknown>);
+        if (
+          patient.hbValue <= 0 &&
+          patient.labSchedule &&
+          (patient.labSchedule as { status?: unknown }).status === 'Selesai' &&
+          typeof (patient.labSchedule as { resultHb?: unknown }).resultHb === 'number' &&
+          ((patient.labSchedule as { resultHb: number }).resultHb > 0)
+        ) {
+          patient.hbValue = Number((patient.labSchedule as { resultHb: number }).resultHb);
+        }
+        if (hasPrevMonthRows) {
+          const rmKey = patient.noRm.trim().toLowerCase();
+          const idKey = patient.id.trim().toLowerCase();
+          const nameKey = patient.name.trim().replace(/\s+/g, ' ').toLowerCase();
+          const matchedPrev =
+            (rmKey && rmKey !== '-' && prevByRm.has(rmKey) ? prevByRm.get(rmKey) : undefined) ??
+            (idKey && prevById.has(idKey) ? prevById.get(idKey) : undefined) ??
+            (nameKey && prevByName.has(nameKey) ? prevByName.get(nameKey) : undefined);
+          if (matchedPrev !== undefined) {
+            patient.prevHbValue = matchedPrev;
+          }
+        }
+        return patient;
+      });
+
       return res.json({
         configured: true,
         schemaReady: true,
         projectId: env.projectId,
-        patients: (patientsRes.data || []).map((row) => fromDbRow(row as Record<string, unknown>)),
+        patients,
         labScheduleMode,
       });
     } catch (err) {
       console.error('Supabase GET /api/supabase/patients error:', err);
+      return res.status(500).json({ error: 'Terjadi kesalahan saat menghubungi Supabase.' });
+    }
+  });
+
+  // Get 12-month annual HB data for a year
+  app.get('/api/supabase/hb-annual', async (req: Request, res: Response) => {
+    const env = getSupabaseEnv();
+    const rawYear = typeof req.query.year === 'string' ? req.query.year.trim() : '';
+    const year = /^\d{4}$/.test(rawYear) ? rawYear : String(new Date().getFullYear());
+
+    const client = getSupabaseClient();
+    if (!client) {
+      return res.json({
+        ok: true,
+        configured: false,
+        schemaReady: false,
+        projectId: env.projectId,
+        year,
+        availableYears: [year],
+        patients: [],
+      });
+    }
+
+    try {
+      const yearStart = `${year}-01`;
+      const yearEnd = `${year}-12`;
+
+      const [minPeriodRes, maxPeriodRes, settingsYearsRes] = await Promise.all([
+        client
+          .from('epocare_patients')
+          .select('month_period')
+          .order('month_period', { ascending: true })
+          .limit(1),
+        client
+          .from('epocare_patients')
+          .select('month_period')
+          .order('month_period', { ascending: false })
+          .limit(1),
+        client
+          .from('epocare_monthly_settings')
+          .select('month_period'),
+      ]);
+
+      const allYearRows: Array<{
+        id?: string;
+        month_period?: string;
+        no_rm?: string;
+        name?: string;
+        schedule_day?: string;
+        schedule_shift?: string;
+        hb_value?: number | string | null;
+        hb_date?: string | null;
+        patient_status?: string | null;
+        hd_frequency?: string | null;
+        doctor_in_charge?: string | null;
+        lab_schedule?: { status?: string; resultHb?: number } | null;
+      }> = [];
+
+      let from = 0;
+      const PAGE_SIZE = 1000;
+      while (true) {
+        const pageRes = await client
+          .from('epocare_patients')
+          .select(
+            'id, month_period, no_rm, name, schedule_day, schedule_shift, hb_value, hb_date, patient_status, hd_frequency, doctor_in_charge, lab_schedule'
+          )
+          .gte('month_period', yearStart)
+          .lte('month_period', yearEnd)
+          .order('month_period', { ascending: true })
+          .order('name', { ascending: true })
+          .range(from, from + PAGE_SIZE - 1);
+
+        if (pageRes.error) {
+          if (isMissingTableError(pageRes.error)) {
+            return res.json({
+              ok: true,
+              configured: true,
+              schemaReady: false,
+              projectId: env.projectId,
+              year,
+              availableYears: [year],
+              patients: [],
+            });
+          }
+          console.error('Supabase GET /api/supabase/hb-annual error:', pageRes.error.message);
+          return res.status(500).json({ error: 'Gagal memuat data HB tahunan dari Supabase.' });
+        }
+
+        const chunk = pageRes.data || [];
+        allYearRows.push(...(chunk as typeof allYearRows));
+        if (chunk.length < PAGE_SIZE) break;
+        from += PAGE_SIZE;
+      }
+
+      const yearSet = new Set<string>([year]);
+      const addPeriodYear = (mp?: unknown) => {
+        if (typeof mp === 'string' && /^\d{4}-\d{2}$/.test(mp)) {
+          yearSet.add(mp.slice(0, 4));
+        }
+      };
+      if (!minPeriodRes.error && Array.isArray(minPeriodRes.data)) {
+        minPeriodRes.data.forEach((r) => addPeriodYear((r as { month_period?: string }).month_period));
+      }
+      if (!maxPeriodRes.error && Array.isArray(maxPeriodRes.data)) {
+        maxPeriodRes.data.forEach((r) => addPeriodYear((r as { month_period?: string }).month_period));
+      }
+      if (!settingsYearsRes.error && Array.isArray(settingsYearsRes.data)) {
+        settingsYearsRes.data.forEach((r) => addPeriodYear((r as { month_period?: string }).month_period));
+      }
+      const minYr = Math.min(...Array.from(yearSet).map(Number));
+      const maxYr = Math.max(...Array.from(yearSet).map(Number));
+      for (let y = minYr; y <= maxYr; y++) {
+        yearSet.add(String(y));
+      }
+
+      type AnnualEntry = {
+        id: string;
+        noRm: string;
+        name: string;
+        scheduleDay: string;
+        scheduleShift: string;
+        patientStatus: string;
+        hdFrequency: string;
+        doctorInCharge: string;
+        months: Record<string, { hbValue: number; hbDate?: string }>;
+      };
+
+      const patientMap = new Map<string, AnnualEntry>();
+
+      for (const row of allYearRows) {
+        const name = String(row.name || '').trim();
+        const noRm = String(row.no_rm || '').trim();
+        const id = String(row.id || '').trim();
+        const monthPeriod = String(row.month_period || '').trim();
+
+        if (!name || !/^\d{4}-(0[1-9]|1[0-2])$/.test(monthPeriod)) continue;
+        if (
+          id === 'pat--' ||
+          noRm === '-' ||
+          name.toLowerCase().startsWith('(belum ada data') ||
+          name.toLowerCase().startsWith('total ') ||
+          name.toLowerCase() === 'nama pasien'
+        ) {
+          continue;
+        }
+
+        const key = noRm && noRm !== '-' ? `rm:${noRm.toLowerCase()}` : `id:${id.toLowerCase()}`;
+        const monthKey = monthPeriod.slice(5, 7);
+
+        let hbVal =
+          row.hb_value !== null && row.hb_value !== undefined && !Number.isNaN(Number(row.hb_value))
+            ? Number(row.hb_value)
+            : 0;
+        if (
+          hbVal <= 0 &&
+          row.lab_schedule &&
+          row.lab_schedule.status === 'Selesai' &&
+          typeof row.lab_schedule.resultHb === 'number' &&
+          row.lab_schedule.resultHb > 0
+        ) {
+          hbVal = Number(row.lab_schedule.resultHb);
+        }
+
+        const existing = patientMap.get(key);
+        if (!existing) {
+          patientMap.set(key, {
+            id: id || key,
+            noRm,
+            name,
+            scheduleDay: String(row.schedule_day || 'Senin - Kamis'),
+            scheduleShift: String(row.schedule_shift || 'Shift 1 (Pagi)'),
+            patientStatus: String(row.patient_status || 'Aktif'),
+            hdFrequency: String(row.hd_frequency || '2 kali dalam satu minggu'),
+            doctorInCharge: String(row.doctor_in_charge || ''),
+            months: {
+              [monthKey]: {
+                hbValue: Number(hbVal.toFixed(2)),
+                hbDate: row.hb_date ? String(row.hb_date) : undefined,
+              },
+            },
+          });
+        } else {
+          existing.name = name || existing.name;
+          existing.noRm = noRm || existing.noRm;
+          existing.scheduleDay = String(row.schedule_day || existing.scheduleDay);
+          existing.scheduleShift = String(row.schedule_shift || existing.scheduleShift);
+          existing.patientStatus = String(row.patient_status || existing.patientStatus);
+          existing.hdFrequency = String(row.hd_frequency || existing.hdFrequency);
+          if (row.doctor_in_charge) {
+            existing.doctorInCharge = String(row.doctor_in_charge);
+          }
+          existing.months[monthKey] = {
+            hbValue: Number(hbVal.toFixed(2)),
+            hbDate: row.hb_date ? String(row.hb_date) : undefined,
+          };
+        }
+      }
+
+      const patients = Array.from(patientMap.values()).sort((a, b) =>
+        a.name.localeCompare(b.name, 'id', { sensitivity: 'base', numeric: true })
+      );
+
+      return res.json({
+        ok: true,
+        configured: true,
+        schemaReady: true,
+        projectId: env.projectId,
+        year,
+        availableYears: Array.from(yearSet).sort(),
+        patients,
+      });
+    } catch (err) {
+      console.error('Supabase GET /api/supabase/hb-annual error:', err);
       return res.status(500).json({ error: 'Terjadi kesalahan saat menghubungi Supabase.' });
     }
   });

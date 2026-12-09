@@ -413,14 +413,21 @@ export function isPatientHbCheckDay(
 
   // Jika pasien memiliki nilai Hb bulan lalu stabil >= 9.0 dan BUKAN kandidat Cek Hb Pilihan:
   // Pasien ini tidak menjalani cek lab awal bulan, melainkan langsung otomatis mendapatkan alokasi EPO pemeliharaan!
+  const activeMonthPrefix = days[0]?.dateString?.slice(0, 7) || '';
+  const scheduledDateInMonth =
+    patient.labSchedule?.scheduledDate &&
+    (!activeMonthPrefix || patient.labSchedule.scheduledDate.startsWith(activeMonthPrefix))
+      ? patient.labSchedule.scheduledDate
+      : '';
+
   const prevHb = typeof patient.prevHbValue === 'number' ? patient.prevHbValue : 0;
-  if (prevHb >= 9.0 && !isSelectiveHbCandidate(patient) && !patient.labSchedule?.scheduledDate) {
+  if (prevHb >= 9.0 && !isSelectiveHbCandidate(patient) && !scheduledDateInMonth) {
     return false;
   }
 
   // Prioritas 1: Jika pasien memiliki jadwal cek lab manual yang ditentukan pengguna
-  if (patient.labSchedule?.scheduledDate) {
-    const targetLabDay = days.find((d) => d.dateString === patient.labSchedule?.scheduledDate);
+  if (scheduledDateInMonth) {
+    const targetLabDay = days.find((d) => d.dateString === scheduledDateInMonth);
     if (targetLabDay) {
       return dateNumber === targetLabDay.dateNumber;
     }
@@ -694,7 +701,8 @@ export function isStaleNonRoutineRecord(rec?: DailyActionRecord): boolean {
 function getRawDateDoseDisplayInfo(
   patient: PatientRecord,
   dateNumber: number,
-  monthInfo: { daysInMonth: number; days: { dateNumber: number; dayOfWeek: number; dateString: string }[] }
+  monthInfo: { daysInMonth: number; days: { dateNumber: number; dayOfWeek: number; dateString: string }[] },
+  scopeOverride?: 'PILIHAN' | 'SELURUH'
 ): DateDoseInfo {
   const dayInfo = monthInfo.days[dateNumber - 1];
   const targetMonth = monthInfo.days[0]?.dateString?.slice(0, 7) || patient.monthPeriod;
@@ -819,8 +827,8 @@ function getRawDateDoseDisplayInfo(
   const nextHDDate = nextSession ? nextSession.dateNumber : null;
   const pairedDate = nextHDDate;
 
-  const reco = getEffectivePatientRecommendation(patient, targetMonth);
-  const effectiveHb = getEffectivePatientHb(patient, targetMonth);
+  const reco = getEffectivePatientRecommendation(patient, targetMonth, scopeOverride);
+  const effectiveHb = getEffectivePatientHb(patient, targetMonth, scopeOverride);
   const isPrimary = sessionIndex === 2; // Pertemuan HD kedua adalah sesi utama alokasi EPO
 
   // Cek apakah tanggal ini merupakan sesi evaluasi Cek Lab Hb awal bulan (pertemuan pertama atau tanggal manual)
@@ -990,7 +998,7 @@ function getRawDateDoseDisplayInfo(
         isPrimary: false,
         pairedDate,
         cellCode: 'PRC 2',
-        title: `PRC 2 = Transfusi Protokol 1 (${patient.hbValue <= 0 ? 'Hb: 0' : patient.hbValue.toFixed(1) + ' g/dL'} — Transfusi 2 Bag Rawat Inap)`,
+        title: `PRC 2 = Transfusi Protokol 1 (${effectiveHb <= 0 ? 'Hb: 0' : effectiveHb.toFixed(1) + ' g/dL'} — Transfusi 2 Bag Rawat Inap)`,
         isCatchUp: false,
         canTakeAction: true,
       };
@@ -1002,7 +1010,7 @@ function getRawDateDoseDisplayInfo(
         isPrimary: false,
         pairedDate,
         cellCode: 'PRC 1',
-        title: `PRC 1 = Transfusi Protokol 2 (${patient.hbValue.toFixed(1)} g/dL — Transfusi 1 Bag PRC)`,
+        title: `PRC 1 = Transfusi Protokol 2 (${effectiveHb.toFixed(1)} g/dL — Transfusi 1 Bag PRC)`,
         isCatchUp: false,
         canTakeAction: true,
       };
@@ -1361,9 +1369,10 @@ function getRawDateDoseDisplayInfo(
 export function getDateDoseDisplayInfo(
   patient: PatientRecord,
   dateNumber: number,
-  monthInfo: { daysInMonth: number; days: { dateNumber: number; dayOfWeek: number; dateString: string }[] }
+  monthInfo: { daysInMonth: number; days: { dateNumber: number; dayOfWeek: number; dateString: string }[] },
+  scopeOverride?: 'PILIHAN' | 'SELURUH'
 ): DateDoseInfo {
-  const info = getRawDateDoseDisplayInfo(patient, dateNumber, monthInfo);
+  const info = getRawDateDoseDisplayInfo(patient, dateNumber, monthInfo, scopeOverride);
   const dayInfo = monthInfo.days[dateNumber - 1];
   const existingRecord = patient.dailyRecords?.[dateNumber];
 
