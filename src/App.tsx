@@ -49,6 +49,9 @@ import {
 import {
   fetchSupabaseStatus,
   fetchMonthFromSupabase,
+  getCachedMonthFromSupabase,
+  setCachedMonthForSupabase,
+  prefetchMonthFromSupabase,
   syncMonthToSupabase,
   upsertPatientToSupabase,
   deletePatientFromSupabase,
@@ -508,8 +511,21 @@ export default function App() {
 
   const patientsRef = useRef<PatientRecord[]>(patients);
   patientsRef.current = patients;
+  const hydratedMonthsRef = useRef<Set<string>>(new Set());
+  const mutationVersionRef = useRef(0);
+
+  useEffect(() => {
+    if (!hydratedMonthsRef.current.has(selectedMonth)) return;
+    setCachedMonthForSupabase(
+      selectedMonth,
+      patients,
+      monthScheduleModes[selectedMonth] ?? null,
+      supabaseStatus?.projectId
+    );
+  }, [patients, selectedMonth, monthScheduleModes, supabaseStatus?.projectId]);
 
   const trackSupabaseWrite = (promise: Promise<SupabaseWriteResult>) => {
+    mutationVersionRef.current += 1;
     void promise.then((res) => {
       if (res && !res.ok && res.configured && res.schemaReady && res.error) {
         setToastNotification({
@@ -520,40 +536,94 @@ export default function App() {
     });
   };
 
-  // Penarikan Data Otomatis dari Supabase (Satu-satunya Penyimpanan Data)
-  const loadMonthFromSupabase = async (targetMonth: string) => {
-    setIsSyncing(true);
+  const applyBaselineSupabaseStatus = (info: {
+    configured: boolean;
+    schemaReady: boolean;
+    projectId: string;
+    error?: string;
+  }) => {
+    setSupabaseStatus((prev) => {
+      if (
+        prev &&
+        prev.configured === info.configured &&
+        prev.schemaReady === info.schemaReady &&
+        prev.totalRows > 0
+      ) {
+        return prev;
+      }
+      return {
+        ok: info.configured && info.schemaReady,
+        projectId: info.projectId || prev?.projectId || '',
+        supabaseUrl: prev?.supabaseUrl || '',
+        configured: info.configured,
+        schemaReady: info.schemaReady,
+        totalRows: prev?.totalRows || 0,
+        months: prev?.months || [],
+        error: info.error,
+      };
+    });
+  };
+
+  // Penarikan Data Otomatis dari Supabase (Dengan Cache Instan + Revalidasi Latar Belakang)
+  const loadMonthFromSupabase = async (
+    targetMonth: string,
+    options?: { force?: boolean }
+  ) => {
+    const force = Boolean(options?.force);
+    const cached = !force ? getCachedMonthFromSupabase(targetMonth) : null;
+    const startMutVer = mutationVersionRef.current;
+
+    if (cached && cached.configured && cached.schemaReady && cached.patients.length > 0) {
+      hydratedMonthsRef.current.add(targetMonth);
+      if (cached.labScheduleMode) {
+        handleModeChange(targetMonth, cached.labScheduleMode);
+      }
+      setPatients(normalizePatientsForMonth(cached.patients, targetMonth));
+      applyBaselineSupabaseStatus({
+        configured: true,
+        schemaReady: true,
+        projectId: cached.projectId,
+      });
+      setIsSyncing(false);
+    } else {
+      setIsSyncing(true);
+    }
+
     try {
-      const [supaStatus, supaRes] = await Promise.all([
-        fetchSupabaseStatus(),
-        fetchMonthFromSupabase(targetMonth),
-      ]);
+      const supaRes = await fetchMonthFromSupabase(targetMonth, { force: true });
       if (selectedMonthRef.current !== targetMonth) return;
 
-      if (supaStatus) {
-        setSupabaseStatus(supaStatus);
-        if (Array.isArray(supaStatus.months)) {
-          const modesMap: Record<string, LabScheduleScope> = {};
-          supaStatus.months.forEach((m) => {
-            if (m.labScheduleMode === 'SELURUH' || m.labScheduleMode === 'PILIHAN') {
-              modesMap[m.monthPeriod] = m.labScheduleMode;
-            }
-          });
-          setMonthScheduleModes((prev) => ({ ...prev, ...modesMap }));
-        }
+      if (!supaRes) return;
+
+      applyBaselineSupabaseStatus({
+        configured: supaRes.configured,
+        schemaReady: supaRes.schemaReady,
+        projectId: supaRes.projectId,
+        error: supaRes.error,
+      });
+
+      if (!supaRes.configured || !supaRes.schemaReady) {
+        void refreshSupabaseStatus();
       }
 
-      if (supaRes?.configured && supaRes.schemaReady) {
-        if (supaRes.labScheduleMode) {
-          handleModeChange(targetMonth, supaRes.labScheduleMode);
+      if (supaRes.configured && supaRes.schemaReady) {
+        if (mutationVersionRef.current === startMutVer || !cached) {
+          hydratedMonthsRef.current.add(targetMonth);
+          if (supaRes.labScheduleMode) {
+            handleModeChange(targetMonth, supaRes.labScheduleMode);
+          }
+          if (supaRes.patients.length > 0) {
+            const unique = normalizePatientsForMonth(supaRes.patients, targetMonth);
+            setPatients(unique);
+          } else if (!cached) {
+            setPatients([]);
+          }
         }
-        if (supaRes.patients.length > 0) {
-          const unique = normalizePatientsForMonth(supaRes.patients, targetMonth);
-          setPatients(unique);
-        } else {
-          setPatients([]);
-        }
-      } else if (supaRes?.error) {
+        const prevMonth = getPreviousYearMonth(targetMonth);
+        setTimeout(() => {
+          prefetchMonthFromSupabase(prevMonth);
+        }, 350);
+      } else if (supaRes.error) {
         setToastNotification({
           type: 'error',
           message: supaRes.error,
@@ -651,11 +721,46 @@ export default function App() {
     setEditingPatient(null);
   };
 
-  // Navigasi & Sinkronisasi Perpindahan Bulan (100% langsung ke Supabase):
+  // Navigasi & Sinkronisasi Perpindahan Bulan (Cache Instan + Revalidasi Supabase):
   const handleMonthChange = async (newMonth: string) => {
     setIsPastMonthUnlocked(false);
     setSelectedMonth(newMonth);
     selectedMonthRef.current = newMonth;
+
+    const cached = getCachedMonthFromSupabase(newMonth);
+    const startMutVer = mutationVersionRef.current;
+
+    if (cached && cached.configured && cached.schemaReady && cached.patients.length > 0) {
+      hydratedMonthsRef.current.add(newMonth);
+      if (cached.labScheduleMode) {
+        handleModeChange(newMonth, cached.labScheduleMode);
+      }
+      setPatients(normalizePatientsForMonth(cached.patients, newMonth));
+      setIsSyncing(false);
+
+      // Revalidasi diam-diam di latar belakang agar data tetap mutakhir
+      void fetchMonthFromSupabase(newMonth, { force: true }).then((freshRes) => {
+        if (
+          selectedMonthRef.current !== newMonth ||
+          mutationVersionRef.current !== startMutVer ||
+          !freshRes?.configured ||
+          !freshRes.schemaReady
+        ) {
+          return;
+        }
+        if (freshRes.labScheduleMode) {
+          handleModeChange(newMonth, freshRes.labScheduleMode);
+        }
+        if (freshRes.patients.length > 0) {
+          setPatients(normalizePatientsForMonth(freshRes.patients, newMonth));
+        }
+      });
+
+      const prevOfNew = getPreviousYearMonth(newMonth);
+      setTimeout(() => prefetchMonthFromSupabase(prevOfNew), 300);
+      return;
+    }
+
     setIsSyncing(true);
 
     try {
@@ -674,14 +779,18 @@ export default function App() {
       }
 
       if (supaRes.patients.length > 0) {
+        hydratedMonthsRef.current.add(newMonth);
         const unique = normalizePatientsForMonth(supaRes.patients, newMonth);
         setPatients(unique);
+        const prevOfNew = getPreviousYearMonth(newMonth);
+        setTimeout(() => prefetchMonthFromSupabase(prevOfNew), 300);
         return;
       }
 
-      // Jika newMonth belum ada data di Supabase, ambil acuan dari bulan sebelumnya di Supabase
+      // Jika newMonth belum ada data di Supabase, ambil acuan dari bulan sebelumnya (cek cache dulu)
       const prevMonthStr = getPreviousYearMonth(newMonth);
-      const prevSupaRes = await fetchMonthFromSupabase(prevMonthStr);
+      const prevSupaRes =
+        getCachedMonthFromSupabase(prevMonthStr) || (await fetchMonthFromSupabase(prevMonthStr));
       if (selectedMonthRef.current !== newMonth) return;
 
       const scope: LabScheduleScope = supaRes.labScheduleMode || monthScheduleModes[newMonth] || 'PILIHAN';
@@ -817,14 +926,10 @@ export default function App() {
         }
       });
 
+      hydratedMonthsRef.current.add(newMonth);
       const sortedGenerated = normalizePatientsForMonth(generated, newMonth);
       setPatients(sortedGenerated);
-      trackSupabaseWrite(
-        syncMonthToSupabase(newMonth, sortedGenerated, 'upsert', scope).then((res) => {
-          if (res.ok) void refreshSupabaseStatus();
-          return res;
-        })
-      );
+      trackSupabaseWrite(syncMonthToSupabase(newMonth, sortedGenerated, 'upsert', scope));
     } finally {
       if (selectedMonthRef.current === newMonth) {
         setIsSyncing(false);
@@ -2125,7 +2230,7 @@ export default function App() {
         }}
         supabaseStatus={supabaseStatus}
         onRefreshSupabaseStatus={refreshSupabaseStatus}
-        onReloadCurrentMonthFromSupabase={() => loadMonthFromSupabase(selectedMonth)}
+        onReloadCurrentMonthFromSupabase={() => loadMonthFromSupabase(selectedMonth, { force: true })}
       />
 
       <ClinicalCalculatorModal

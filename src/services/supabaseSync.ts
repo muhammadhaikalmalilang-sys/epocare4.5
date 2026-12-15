@@ -88,6 +88,77 @@ GRANT ALL PRIVILEGES ON TABLE public.epocare_patients TO service_role;
 GRANT ALL PRIVILEGES ON TABLE public.epocare_monthly_settings TO service_role;
 GRANT ALL PRIVILEGES ON TABLE public.epocare_app_config TO service_role;`;
 
+const MONTH_CACHE_PREFIX = 'epocare_supa_month_v1_';
+const monthMemoryCache = new Map<string, { data: SupabaseMonthResponse; updatedAt: number }>();
+const inflightMonthRequests = new Map<string, Promise<SupabaseMonthResponse | null>>();
+
+const annualHbMemoryCache = new Map<string, { data: SupabaseAnnualHbResponse; updatedAt: number }>();
+const inflightAnnualRequests = new Map<string, Promise<SupabaseAnnualHbResponse>>();
+const ANNUAL_CACHE_TTL_MS = 45_000;
+
+export function invalidateAnnualHbCache(): void {
+  annualHbMemoryCache.clear();
+}
+
+export function getCachedMonthFromSupabase(monthPeriod: string): SupabaseMonthResponse | null {
+  const memHit = monthMemoryCache.get(monthPeriod);
+  if (memHit) return memHit.data;
+
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = window.sessionStorage.getItem(`${MONTH_CACHE_PREFIX}${monthPeriod}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { data?: SupabaseMonthResponse; updatedAt?: number };
+        if (
+          parsed &&
+          parsed.data &&
+          parsed.data.configured &&
+          parsed.data.schemaReady &&
+          Array.isArray(parsed.data.patients)
+        ) {
+          monthMemoryCache.set(monthPeriod, {
+            data: parsed.data,
+            updatedAt: parsed.updatedAt || Date.now(),
+          });
+          return parsed.data;
+        }
+      }
+    } catch {
+      // ignore storage quota/JSON errors
+    }
+  }
+  return null;
+}
+
+export function setCachedMonthForSupabase(
+  monthPeriod: string,
+  patients: PatientRecord[],
+  labScheduleMode?: LabScheduleScope | null,
+  projectId?: string
+): void {
+  const prev = getCachedMonthFromSupabase(monthPeriod);
+  const entry: SupabaseMonthResponse = {
+    configured: true,
+    schemaReady: true,
+    projectId: projectId || prev?.projectId || '',
+    patients,
+    labScheduleMode: labScheduleMode !== undefined ? labScheduleMode : prev?.labScheduleMode ?? null,
+  };
+  const now = Date.now();
+  monthMemoryCache.set(monthPeriod, { data: entry, updatedAt: now });
+
+  if (typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.setItem(
+        `${MONTH_CACHE_PREFIX}${monthPeriod}`,
+        JSON.stringify({ data: entry, updatedAt: now })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+}
+
 export async function fetchSupabaseStatus(): Promise<SupabaseStatusResponse | null> {
   try {
     const res = await fetch('/api/supabase/status');
@@ -121,34 +192,64 @@ export async function fetchSupabaseStatus(): Promise<SupabaseStatusResponse | nu
   }
 }
 
-export async function fetchMonthFromSupabase(monthPeriod: string): Promise<SupabaseMonthResponse | null> {
-  try {
-    const res = await fetch(`/api/supabase/patients?month=${encodeURIComponent(monthPeriod)}`);
-    const data = await res.json().catch(() => null);
-    if (!res.ok) {
-      return {
-        configured: true,
-        schemaReady: true,
-        projectId: '',
-        patients: [],
-        labScheduleMode: null,
-        error: data?.error || 'Gagal memuat data dari Supabase.',
-      };
-    }
-    return {
-      configured: Boolean(data?.configured),
-      schemaReady: Boolean(data?.schemaReady),
-      projectId: String(data?.projectId || ''),
-      patients: Array.isArray(data?.patients) ? data.patients : [],
-      labScheduleMode:
-        data?.labScheduleMode === 'SELURUH' || data?.labScheduleMode === 'PILIHAN'
-          ? data.labScheduleMode
-          : null,
-    };
-  } catch (err) {
-    console.warn('Supabase fetch skipped:', err);
-    return null;
+export async function fetchMonthFromSupabase(
+  monthPeriod: string,
+  options?: { force?: boolean }
+): Promise<SupabaseMonthResponse | null> {
+  if (!options?.force) {
+    const inflight = inflightMonthRequests.get(monthPeriod);
+    if (inflight) return inflight;
   }
+
+  const reqPromise = (async (): Promise<SupabaseMonthResponse | null> => {
+    try {
+      const res = await fetch(`/api/supabase/patients?month=${encodeURIComponent(monthPeriod)}`);
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        return {
+          configured: true,
+          schemaReady: true,
+          projectId: '',
+          patients: [],
+          labScheduleMode: null,
+          error: data?.error || 'Gagal memuat data dari Supabase.',
+        };
+      }
+      const parsed: SupabaseMonthResponse = {
+        configured: Boolean(data?.configured),
+        schemaReady: Boolean(data?.schemaReady),
+        projectId: String(data?.projectId || ''),
+        patients: Array.isArray(data?.patients) ? data.patients : [],
+        labScheduleMode:
+          data?.labScheduleMode === 'SELURUH' || data?.labScheduleMode === 'PILIHAN'
+            ? data.labScheduleMode
+            : null,
+      };
+      if (parsed.configured && parsed.schemaReady) {
+        setCachedMonthForSupabase(
+          monthPeriod,
+          parsed.patients,
+          parsed.labScheduleMode,
+          parsed.projectId
+        );
+      }
+      return parsed;
+    } catch (err) {
+      console.warn('Supabase fetch skipped:', err);
+      return null;
+    } finally {
+      inflightMonthRequests.delete(monthPeriod);
+    }
+  })();
+
+  inflightMonthRequests.set(monthPeriod, reqPromise);
+  return reqPromise;
+}
+
+export function prefetchMonthFromSupabase(monthPeriod: string): void {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(monthPeriod)) return;
+  if (monthMemoryCache.has(monthPeriod) || inflightMonthRequests.has(monthPeriod)) return;
+  void fetchMonthFromSupabase(monthPeriod);
 }
 
 export async function syncMonthToSupabase(
@@ -179,6 +280,8 @@ export async function syncMonthToSupabase(
         error: data?.error || 'Gagal menyinkronkan data ke Supabase.',
       };
     }
+    setCachedMonthForSupabase(monthPeriod, patients, labScheduleMode);
+    invalidateAnnualHbCache();
     return {
       ok: true,
       configured: Boolean(data?.configured),
@@ -219,6 +322,24 @@ export async function upsertPatientToSupabase(
         error: data?.error || 'Gagal menyimpan data pasien ke Supabase.',
       };
     }
+    invalidateAnnualHbCache();
+    if (syncDemographicsAcrossMonths) {
+      monthMemoryCache.forEach((_, key) => {
+        if (key !== monthPeriod) monthMemoryCache.delete(key);
+      });
+      if (typeof window !== 'undefined') {
+        try {
+          for (let i = window.sessionStorage.length - 1; i >= 0; i--) {
+            const k = window.sessionStorage.key(i);
+            if (k && k.startsWith(MONTH_CACHE_PREFIX) && k !== `${MONTH_CACHE_PREFIX}${monthPeriod}`) {
+              window.sessionStorage.removeItem(k);
+            }
+          }
+        } catch {
+          // ignore storage errors
+        }
+      }
+    }
     return {
       ok: true,
       configured: Boolean(data?.configured),
@@ -253,6 +374,7 @@ export async function deletePatientFromSupabase(
         error: data?.error || 'Gagal menghapus data pasien di Supabase.',
       };
     }
+    invalidateAnnualHbCache();
     return {
       ok: true,
       configured: Boolean(data?.configured),
@@ -314,6 +436,10 @@ export async function saveMonthlySettingToSupabase(
         error: data?.error || 'Gagal menyimpan mode bulan ke Supabase.',
       };
     }
+    const cached = getCachedMonthFromSupabase(monthPeriod);
+    if (cached) {
+      setCachedMonthForSupabase(monthPeriod, cached.patients, labScheduleMode, cached.projectId);
+    }
     return {
       ok: true,
       configured: Boolean(data?.configured),
@@ -357,43 +483,66 @@ export interface SupabaseAnnualHbResponse {
   error?: string;
 }
 
-export async function fetchAnnualHbFromSupabase(year: string): Promise<SupabaseAnnualHbResponse> {
-  try {
-    const res = await fetch(`/api/supabase/hb-annual?year=${encodeURIComponent(year)}`);
-    const data = await res.json().catch(() => null);
-    if (!res.ok || !data || typeof data !== 'object') {
+export async function fetchAnnualHbFromSupabase(
+  year: string,
+  options?: { force?: boolean }
+): Promise<SupabaseAnnualHbResponse> {
+  if (!options?.force) {
+    const cached = annualHbMemoryCache.get(year);
+    if (cached && Date.now() - cached.updatedAt < ANNUAL_CACHE_TTL_MS) {
+      return cached.data;
+    }
+    const inflight = inflightAnnualRequests.get(year);
+    if (inflight) return inflight;
+  }
+
+  const reqPromise = (async (): Promise<SupabaseAnnualHbResponse> => {
+    try {
+      const res = await fetch(`/api/supabase/hb-annual?year=${encodeURIComponent(year)}`);
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || typeof data !== 'object') {
+        return {
+          ok: false,
+          configured: true,
+          schemaReady: true,
+          projectId: '',
+          year,
+          availableYears: [year],
+          patients: [],
+          error: data?.error || `Gagal memuat data HB tahun ${year} (HTTP ${res.status}).`,
+        };
+      }
+      const parsed: SupabaseAnnualHbResponse = {
+        ok: Boolean(data.ok),
+        configured: Boolean(data.configured),
+        schemaReady: Boolean(data.schemaReady),
+        projectId: String(data.projectId || ''),
+        year: String(data.year || year),
+        availableYears: Array.isArray(data.availableYears) ? data.availableYears : [year],
+        patients: Array.isArray(data.patients) ? data.patients : [],
+        error: typeof data.error === 'string' ? data.error : undefined,
+      };
+      if (parsed.ok && parsed.configured && parsed.schemaReady) {
+        annualHbMemoryCache.set(year, { data: parsed, updatedAt: Date.now() });
+      }
+      return parsed;
+    } catch (err) {
+      console.warn('Annual HB fetch failed:', err);
       return {
         ok: false,
-        configured: true,
-        schemaReady: true,
+        configured: false,
+        schemaReady: false,
         projectId: '',
         year,
         availableYears: [year],
         patients: [],
-        error: data?.error || `Gagal memuat data HB tahun ${year} (HTTP ${res.status}).`,
+        error: 'Koneksi ke server Supabase terputus saat memuat data HB tahunan.',
       };
+    } finally {
+      inflightAnnualRequests.delete(year);
     }
-    return {
-      ok: Boolean(data.ok),
-      configured: Boolean(data.configured),
-      schemaReady: Boolean(data.schemaReady),
-      projectId: String(data.projectId || ''),
-      year: String(data.year || year),
-      availableYears: Array.isArray(data.availableYears) ? data.availableYears : [year],
-      patients: Array.isArray(data.patients) ? data.patients : [],
-      error: typeof data.error === 'string' ? data.error : undefined,
-    };
-  } catch (err) {
-    console.warn('Annual HB fetch failed:', err);
-    return {
-      ok: false,
-      configured: false,
-      schemaReady: false,
-      projectId: '',
-      year,
-      availableYears: [year],
-      patients: [],
-      error: 'Koneksi ke server Supabase terputus saat memuat data HB tahunan.',
-    };
-  }
+  })();
+
+  inflightAnnualRequests.set(year, reqPromise);
+  return reqPromise;
 }

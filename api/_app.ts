@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
+import compression from 'compression';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 function getSupabaseEnv() {
@@ -173,8 +174,13 @@ function fromDbRow(row: Record<string, unknown>) {
   };
 }
 
+const PATIENT_SELECT_COLUMNS =
+  'id, month_period, no_rm, name, age, gender, patient_status, status_date, status_notes, hd_frequency, single_day, last_hd_date, schedule_day, schedule_shift, hb_value, hb_date, prev_hb_value, is_selective_hb, lab_schedule, recommendation, weeks, daily_records, overall_status, clinical_notes, doctor_in_charge, updated_at';
+
 export function createApiApp(): Express {
   const app = express();
+  app.disable('x-powered-by');
+  app.use('/api', compression({ threshold: 1024 }));
   app.use(express.json({ limit: '10mb' }));
 
   // Normalisasi URL apabila Vercel rewrite menambahkan /api/index
@@ -220,54 +226,65 @@ export function createApiApp(): Express {
     }
 
     try {
-      const settingsPromise = client
-        .from('epocare_monthly_settings')
-        .select('month_period, lab_schedule_mode');
-
-      const allPatientRows: { month_period?: string }[] = [];
-      let from = 0;
       const PAGE_SIZE = 1000;
-      while (true) {
-        const pageRes = await client
+      const [settingsRes, firstPageRes] = await Promise.all([
+        client.from('epocare_monthly_settings').select('month_period, lab_schedule_mode'),
+        client
           .from('epocare_patients')
-          .select('month_period')
-          .range(from, from + PAGE_SIZE - 1);
+          .select('month_period', { count: 'exact' })
+          .range(0, PAGE_SIZE - 1),
+      ]);
 
-        if (pageRes.error) {
-          if (isMissingTableError(pageRes.error)) {
-            return res.json({
-              ok: true,
-              projectId: env.projectId,
-              supabaseUrl: env.url,
-              configured: true,
-              schemaReady: false,
-              totalRows: 0,
-              months: [],
-            });
-          }
-          const isPermDenied = pageRes.error.code === '42501';
-          console.error('Supabase status error:', pageRes.error.message);
-          return res.status(isPermDenied ? 403 : 500).json({
-            ok: false,
+      if (firstPageRes.error) {
+        if (isMissingTableError(firstPageRes.error)) {
+          return res.json({
+            ok: true,
             projectId: env.projectId,
             supabaseUrl: env.url,
             configured: true,
             schemaReady: false,
             totalRows: 0,
             months: [],
-            error: isPermDenied
-              ? 'Izin tabel untuk service_role belum diberikan (42501). Jalankan SQL GRANT ALL PRIVILEGES ON TABLE public.epocare_patients, public.epocare_monthly_settings, public.epocare_app_config TO service_role; di Supabase SQL Editor.'
-              : pageRes.error.message || 'Gagal memeriksa status Supabase.',
           });
         }
-
-        const chunk = pageRes.data || [];
-        allPatientRows.push(...(chunk as { month_period?: string }[]));
-        if (chunk.length < PAGE_SIZE) break;
-        from += PAGE_SIZE;
+        const isPermDenied = firstPageRes.error.code === '42501';
+        console.error('Supabase status error:', firstPageRes.error.message);
+        return res.status(isPermDenied ? 403 : 500).json({
+          ok: false,
+          projectId: env.projectId,
+          supabaseUrl: env.url,
+          configured: true,
+          schemaReady: false,
+          totalRows: 0,
+          months: [],
+          error: isPermDenied
+            ? 'Izin tabel untuk service_role belum diberikan (42501). Jalankan SQL GRANT ALL PRIVILEGES ON TABLE public.epocare_patients, public.epocare_monthly_settings, public.epocare_app_config TO service_role; di Supabase SQL Editor.'
+            : firstPageRes.error.message || 'Gagal memeriksa status Supabase.',
+        });
       }
 
-      const settingsRes = await settingsPromise;
+      const allPatientRows: { month_period?: string }[] = [
+        ...((firstPageRes.data || []) as { month_period?: string }[]),
+      ];
+      const totalCount = typeof firstPageRes.count === 'number' ? firstPageRes.count : allPatientRows.length;
+
+      if (totalCount > PAGE_SIZE && (firstPageRes.data?.length || 0) === PAGE_SIZE) {
+        const extraPages: PromiseLike<{ data: { month_period?: string }[] | null; error: { message?: string } | null }>[] = [];
+        for (let from = PAGE_SIZE; from < totalCount; from += PAGE_SIZE) {
+          extraPages.push(
+            client
+              .from('epocare_patients')
+              .select('month_period')
+              .range(from, from + PAGE_SIZE - 1)
+          );
+        }
+        const extraResults = await Promise.all(extraPages);
+        for (const extraRes of extraResults) {
+          if (!extraRes.error && Array.isArray(extraRes.data)) {
+            allPatientRows.push(...extraRes.data);
+          }
+        }
+      }
 
       const countsByMonth = new Map<string, number>();
       for (const row of allPatientRows) {
@@ -351,7 +368,7 @@ export function createApiApp(): Express {
       const [patientsRes, prevPatientsRes, settingsRes] = await Promise.all([
         client
           .from('epocare_patients')
-          .select('*')
+          .select(PATIENT_SELECT_COLUMNS)
           .eq('month_period', month)
           .order('name', { ascending: true }),
         client
@@ -499,7 +516,11 @@ export function createApiApp(): Express {
       const yearStart = `${year}-01`;
       const yearEnd = `${year}-12`;
 
-      const [minPeriodRes, maxPeriodRes, settingsYearsRes] = await Promise.all([
+      const PAGE_SIZE = 1000;
+      const annualSelectCols =
+        'id, month_period, no_rm, name, schedule_day, schedule_shift, hb_value, hb_date, patient_status, hd_frequency, doctor_in_charge, lab_schedule';
+
+      const [minPeriodRes, maxPeriodRes, settingsYearsRes, firstAnnualRes] = await Promise.all([
         client
           .from('epocare_patients')
           .select('month_period')
@@ -513,9 +534,33 @@ export function createApiApp(): Express {
         client
           .from('epocare_monthly_settings')
           .select('month_period'),
+        client
+          .from('epocare_patients')
+          .select(annualSelectCols, { count: 'exact' })
+          .gte('month_period', yearStart)
+          .lte('month_period', yearEnd)
+          .order('month_period', { ascending: true })
+          .order('name', { ascending: true })
+          .range(0, PAGE_SIZE - 1),
       ]);
 
-      const allYearRows: Array<{
+      if (firstAnnualRes.error) {
+        if (isMissingTableError(firstAnnualRes.error)) {
+          return res.json({
+            ok: true,
+            configured: true,
+            schemaReady: false,
+            projectId: env.projectId,
+            year,
+            availableYears: [year],
+            patients: [],
+          });
+        }
+        console.error('Supabase GET /api/supabase/hb-annual error:', firstAnnualRes.error.message);
+        return res.status(500).json({ error: 'Gagal memuat data HB tahunan dari Supabase.' });
+      }
+
+      type AnnualRawRow = {
         id?: string;
         month_period?: string;
         no_rm?: string;
@@ -528,42 +573,35 @@ export function createApiApp(): Express {
         hd_frequency?: string | null;
         doctor_in_charge?: string | null;
         lab_schedule?: { status?: string; resultHb?: number } | null;
-      }> = [];
+      };
 
-      let from = 0;
-      const PAGE_SIZE = 1000;
-      while (true) {
-        const pageRes = await client
-          .from('epocare_patients')
-          .select(
-            'id, month_period, no_rm, name, schedule_day, schedule_shift, hb_value, hb_date, patient_status, hd_frequency, doctor_in_charge, lab_schedule'
-          )
-          .gte('month_period', yearStart)
-          .lte('month_period', yearEnd)
-          .order('month_period', { ascending: true })
-          .order('name', { ascending: true })
-          .range(from, from + PAGE_SIZE - 1);
+      const allYearRows: AnnualRawRow[] = [...((firstAnnualRes.data || []) as AnnualRawRow[])];
+      const annualTotal = typeof firstAnnualRes.count === 'number' ? firstAnnualRes.count : allYearRows.length;
 
-        if (pageRes.error) {
-          if (isMissingTableError(pageRes.error)) {
-            return res.json({
-              ok: true,
-              configured: true,
-              schemaReady: false,
-              projectId: env.projectId,
-              year,
-              availableYears: [year],
-              patients: [],
-            });
-          }
-          console.error('Supabase GET /api/supabase/hb-annual error:', pageRes.error.message);
-          return res.status(500).json({ error: 'Gagal memuat data HB tahunan dari Supabase.' });
+      if (annualTotal > PAGE_SIZE && (firstAnnualRes.data?.length || 0) === PAGE_SIZE) {
+        const extraAnnualPages = [];
+        for (let from = PAGE_SIZE; from < annualTotal; from += PAGE_SIZE) {
+          extraAnnualPages.push(
+            client
+              .from('epocare_patients')
+              .select(annualSelectCols)
+              .gte('month_period', yearStart)
+              .lte('month_period', yearEnd)
+              .order('month_period', { ascending: true })
+              .order('name', { ascending: true })
+              .range(from, from + PAGE_SIZE - 1)
+          );
         }
-
-        const chunk = pageRes.data || [];
-        allYearRows.push(...(chunk as typeof allYearRows));
-        if (chunk.length < PAGE_SIZE) break;
-        from += PAGE_SIZE;
+        const extraAnnualResults = await Promise.all(extraAnnualPages);
+        for (const extraRes of extraAnnualResults) {
+          if (extraRes.error) {
+            console.error('Supabase GET /api/supabase/hb-annual page error:', extraRes.error.message);
+            return res.status(500).json({ error: 'Gagal memuat data HB tahunan dari Supabase.' });
+          }
+          if (Array.isArray(extraRes.data)) {
+            allYearRows.push(...(extraRes.data as AnnualRawRow[]));
+          }
+        }
       }
 
       const yearSet = new Set<string>([year]);
@@ -802,39 +840,49 @@ export function createApiApp(): Express {
         }
       }
 
+      const upsertTasks: PromiseLike<{ error: { code?: string; message?: string } | null }>[] = [];
       if (rows.length > 0) {
-        const CHUNK_SIZE = 200;
+        const CHUNK_SIZE = 350;
         for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
           const chunk = rows.slice(i, i + CHUNK_SIZE);
-          const { error: upsertErr } = await client
-            .from('epocare_patients')
-            .upsert(chunk, { onConflict: 'id,month_period' });
-
-          if (upsertErr) {
-            if (isMissingTableError(upsertErr)) {
-              return res.json({ configured: true, schemaReady: false, syncedCount: 0 });
-            }
-            console.error('Supabase batch upsert failed:', upsertErr.message);
-            return res.status(500).json({ error: 'Gagal menyimpan data pasien ke Supabase.' });
-          }
+          upsertTasks.push(
+            client
+              .from('epocare_patients')
+              .upsert(chunk, { onConflict: 'id,month_period' })
+          );
         }
       }
 
-      if (labScheduleMode) {
-        const { error: settingErr } = await client
-          .from('epocare_monthly_settings')
-          .upsert(
-            {
-              month_period: monthPeriod,
-              lab_schedule_mode: labScheduleMode,
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: 'month_period' }
-          );
+      const settingTask = labScheduleMode
+        ? client
+            .from('epocare_monthly_settings')
+            .upsert(
+              {
+                month_period: monthPeriod,
+                lab_schedule_mode: labScheduleMode,
+                updated_at: new Date().toISOString(),
+              },
+              { onConflict: 'month_period' }
+            )
+        : null;
 
-        if (settingErr && !isMissingTableError(settingErr)) {
-          console.error('Supabase monthly settings upsert failed:', settingErr.message);
+      const [upsertResults, settingRes] = await Promise.all([
+        Promise.all(upsertTasks),
+        settingTask ? Promise.resolve(settingTask) : Promise.resolve(null),
+      ]);
+
+      for (const resItem of upsertResults) {
+        if (resItem.error) {
+          if (isMissingTableError(resItem.error)) {
+            return res.json({ configured: true, schemaReady: false, syncedCount: 0 });
+          }
+          console.error('Supabase batch upsert failed:', resItem.error.message);
+          return res.status(500).json({ error: 'Gagal menyimpan data pasien ke Supabase.' });
         }
+      }
+
+      if (settingRes?.error && !isMissingTableError(settingRes.error)) {
+        console.error('Supabase monthly settings upsert failed:', settingRes.error.message);
       }
 
       return res.json({
@@ -895,19 +943,25 @@ export function createApiApp(): Express {
           updated_at: row.updated_at,
         };
 
-        await client
-          .from('epocare_patients')
-          .update(demographicPatch)
-          .eq('id', row.id)
-          .neq('month_period', monthPeriod);
-
-        if (row.no_rm) {
-          await client
+        const crossMonthUpdates = [
+          client
             .from('epocare_patients')
             .update(demographicPatch)
-            .eq('no_rm', row.no_rm)
-            .neq('month_period', monthPeriod);
+            .eq('id', row.id)
+            .neq('month_period', monthPeriod),
+        ];
+
+        if (row.no_rm) {
+          crossMonthUpdates.push(
+            client
+              .from('epocare_patients')
+              .update(demographicPatch)
+              .eq('no_rm', row.no_rm)
+              .neq('month_period', monthPeriod)
+          );
         }
+
+        await Promise.all(crossMonthUpdates);
       }
 
       return res.json({ configured: true, schemaReady: true });
