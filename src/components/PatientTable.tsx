@@ -13,20 +13,14 @@ import {
   ChevronDown, 
   ChevronLeft,
   ChevronRight,
-  Layers, 
   Info, 
   Sun, 
   Sunset, 
-  Moon, 
   ClipboardPaste, 
   Plus, 
   Users, 
-  RefreshCw, 
   FlaskConical, 
-  CalendarDays,
-  HeartPulse,
-  ArrowRightLeft,
-  CalendarClock
+  ArrowRightLeft
 } from 'lucide-react';
 import { PatientRecord, DoseStatus, HDDaySchedule, HDShift, PatientLifeStatus, LabScheduleScope } from '../types/dialysis';
 import { getHbProtocolStyle, getEffectivePatientRecommendation, getEffectivePatientHb, sortPatientsAlphabetically } from '../services/clinicalRules';
@@ -160,8 +154,9 @@ export const PatientTable: React.FC<PatientTableProps> = ({
   const monthLabel = monthDate.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
   const currentMonthName = monthDate.toLocaleDateString('id-ID', { month: 'long' });
 
-  // Popover Interaktif Pemilih Bulan & Tahun
+  // Popover Interaktif Pemilih Bulan & Tahun serta Legenda Matriks
   const [isMonthPickerOpen, setIsMonthPickerOpen] = useState(false);
+  const [isLegendOpen, setIsLegendOpen] = useState(false);
   const [pickerYear, setPickerYear] = useState<number>(currentYear);
 
   useEffect(() => {
@@ -883,302 +878,279 @@ export const PatientTable: React.FC<PatientTableProps> = ({
   return (
     <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/80 dark:border-slate-800 shadow-xs overflow-hidden">
       
-      {/* JUDUL UTAMA DI ATAS DAFTAR SHEET: TERAPI EPO & TRANSFUSI BULAN (NAMA BULAN) */}
-      <div className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3 sm:px-6 sm:py-3.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-rose-600 to-rose-700 text-white flex items-center justify-center shadow-xs shrink-0">
-            <Syringe className="w-5 h-5 text-rose-50" />
+      {/* Header Tabel Ringkas: Judul Bulan, Popover Bulan & Popover Legenda */}
+      <div className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3 sm:px-5 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-rose-600 to-rose-700 text-white flex items-center justify-center shadow-2xs shrink-0">
+            <Syringe className="w-4 h-4 text-rose-50" />
           </div>
           <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-base sm:text-lg font-black tracking-tight text-slate-900 dark:text-white uppercase">
-                TERAPI EPO &amp; TRANSFUSI BULAN {monthLabel.toUpperCase()}
-              </h2>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 dark:bg-rose-950/70 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800/60">
-                Hemodialisa
-              </span>
-            </div>
-            <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 font-medium">
-              Jadwal alokasi pemberian Eritropoietin dan transfusi darah berbasis target klinis Hb
+            <h2 className="text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-white">
+              Jadwal Terapi EPO &amp; Transfusi — <span className="capitalize">{monthLabel}</span>
+            </h2>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Matriks tanggal 1–{totalDays} {currentMonthName} • {patients.length} pasien
+              {realTodayDate > 0 ? ` • Hari ini: ${todayDayName}, ${realTodayDate} ${currentMonthName}` : ''}
             </p>
           </div>
         </div>
 
-        {/* Quick Summary Info & Legenda Warna Hb */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2 text-xs">
-          {/* Legenda Warna Protokol Klinis Hb */}
-          <div className="hidden lg:flex items-center gap-1 text-[10px] bg-slate-50 dark:bg-slate-800/80 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700">
-            <span className="text-slate-400 font-bold mr-1">Warna Hb:</span>
-            <span className="inline-flex items-center gap-1 font-bold text-rose-600 dark:text-rose-400 px-1" title="Protokol 1: Hb < 5.9 — Transfusi 2 Bag Rawat Inap">
-              <span className="w-1.5 h-1.5 rounded-full bg-rose-600"></span>
-              &lt;5.9 (2 Bag)
-            </span>
-            <span className="text-slate-300 dark:text-slate-600">•</span>
-            <span className="inline-flex items-center gap-1 font-bold text-amber-600 dark:text-amber-400 px-1" title="Protokol 2: Hb 6.0 – 6.9 — Transfusi 1 Bag PRC">
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-600"></span>
-              6.0–6.9 (1 Bag)
-            </span>
-            <span className="text-slate-300 dark:text-slate-600">•</span>
-            <span className="inline-flex items-center gap-1 font-bold text-blue-600 dark:text-blue-400 px-1" title="Protokol 3: Hb 7.0 – 8.9 — Terapi EPO 4x 2000 IU">
-              <span className="w-1.5 h-1.5 rounded-full bg-blue-600"></span>
-              7.0–8.9 (EPO 4x)
-            </span>
-            <span className="text-slate-300 dark:text-slate-600">•</span>
-            <span className="inline-flex items-center gap-1 font-bold text-emerald-600 dark:text-emerald-400 px-1" title="Protokol 4: Hb 9.0 – 12.0 — Terapi EPO 1x Maintenance">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600"></span>
-              9.0–12.0 (EPO 1x)
-            </span>
-            <span className="text-slate-300 dark:text-slate-600">•</span>
-            <span className="inline-flex items-center gap-1 font-bold text-purple-600 dark:text-purple-400 px-1" title="Protokol 5: Hb > 12.00 — Tanpa Terapi EPO">
-              <span className="w-1.5 h-1.5 rounded-full bg-purple-600"></span>
-              &gt;12.0 (Tanpa EPO)
-            </span>
-          </div>
+        <div className="flex items-center gap-2 flex-wrap">
+          {/* Tombol Popover Legenda (Gabungan Warna Hb & Kode Sel) */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setIsLegendOpen(!isLegendOpen)}
+              className="h-8 px-2.5 rounded-lg bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 flex items-center gap-1.5 text-xs font-semibold transition cursor-pointer"
+              title="Lihat keterangan warna Hb dan arti kode pada sel matriks"
+            >
+              <Info className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+              <span>Legenda</span>
+              <ChevronDown className={`w-3 h-3 text-slate-400 transition-transform ${isLegendOpen ? 'rotate-180' : ''}`} />
+            </button>
 
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 shadow-2xs">
-              <Users className="w-3.5 h-3.5 text-slate-400" />
-              <span className="font-semibold text-slate-500 dark:text-slate-400">Total:</span>
-              <span className="font-bold text-slate-900 dark:text-white">{patients.length} Pasien</span>
-            </div>
-
-            {/* Pemilih Bulan Aktif Popover */}
-            <div className="relative">
-              <button 
-                type="button"
-                onClick={() => {
-                  setPickerYear(currentYear);
-                  setIsMonthPickerOpen(!isMonthPickerOpen);
-                }}
-                className="px-2.5 py-1.5 rounded-lg bg-rose-50/90 hover:bg-rose-100 dark:bg-rose-950/50 dark:hover:bg-rose-900/50 border border-rose-300 dark:border-rose-800 text-rose-950 dark:text-rose-200 flex items-center gap-1.5 cursor-pointer shadow-2xs transition font-extrabold text-xs select-none"
-                title="Klik untuk memilih bulan & tahun"
-              >
-                <Calendar className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
-                <span className="tracking-tight uppercase">{monthLabel}</span>
-                <ChevronDown className={`w-3.5 h-3.5 text-rose-500 transition-transform duration-200 ${isMonthPickerOpen ? 'rotate-180' : ''}`} />
-              </button>
-
-              {/* Popover Kalender Pemilih Bulan */}
-              {isMonthPickerOpen && (
-                <>
-                  <div 
-                    className="fixed inset-0 z-40" 
-                    onClick={() => setIsMonthPickerOpen(false)} 
-                  />
-                  <div className="absolute right-0 mt-2 z-50 w-72 bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700 p-3.5 text-slate-800 dark:text-slate-100 animate-in fade-in zoom-in-95 duration-100">
-                    {/* Header Pemilih Tahun */}
-                    <div className="flex items-center justify-between mb-3 pb-2.5 border-b border-slate-100 dark:border-slate-800">
-                      <button
-                        type="button"
-                        onClick={() => setPickerYear(y => y - 1)}
-                        className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition cursor-pointer"
-                        title="Tahun Sebelumnya"
-                      >
-                        <ChevronLeft className="w-4 h-4" />
-                      </button>
-                      <div className="flex items-center gap-1.5 font-bold text-sm text-slate-800 dark:text-slate-200">
-                        <span className="text-slate-500 dark:text-slate-400 text-xs">Tahun:</span>
-                        <span className="text-rose-600 dark:text-rose-400 font-extrabold text-base tracking-tight">{pickerYear}</span>
+            {isLegendOpen && (
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setIsLegendOpen(false)} />
+                <div className="absolute right-0 mt-1.5 z-50 w-80 bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700 p-3.5 text-xs text-slate-700 dark:text-slate-200 space-y-3 animate-in fade-in zoom-in-95 duration-100">
+                  <div>
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                      Warna Kadar HB
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                      <div className="flex items-center gap-1.5 font-semibold text-rose-600 dark:text-rose-400">
+                        <span className="w-2 h-2 rounded-full bg-rose-600 shrink-0" />
+                        <span>&lt; 5.9 (PRC 2 Bag)</span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setPickerYear(y => y + 1)}
-                        className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition cursor-pointer"
-                        title="Tahun Selanjutnya"
-                      >
-                        <ChevronRight className="w-4 h-4" />
-                      </button>
-                    </div>
-
-                    {/* Grid 12 Bulan */}
-                    <div className="grid grid-cols-3 gap-1.5 mb-3">
-                      {INDONESIA_MONTH_LIST.map((m, idx) => {
-                        const isSelected = pickerYear === currentYear && (idx + 1) === currentMonthNum;
-                        return (
-                          <button
-                            key={m.num}
-                            type="button"
-                            onClick={() => {
-                              onMonthChange?.(`${pickerYear}-${m.num}`);
-                              setIsMonthPickerOpen(false);
-                            }}
-                            className={`py-2 px-2 text-xs font-bold rounded-lg text-center transition cursor-pointer ${
-                              isSelected
-                                ? 'bg-rose-600 text-white shadow-xs'
-                                : 'bg-slate-50 dark:bg-slate-800/80 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-700 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200/60 dark:border-slate-700/60'
-                            }`}
-                          >
-                            {m.name}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Footer Navigasi Cepat */}
-                    <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const now = new Date();
-                          const y = now.getFullYear();
-                          const m = String(now.getMonth() + 1).padStart(2, '0');
-                          onMonthChange?.(`${y}-${m}`);
-                          setIsMonthPickerOpen(false);
-                        }}
-                        className="text-rose-600 dark:text-rose-400 font-bold hover:underline py-1 px-1 rounded cursor-pointer"
-                      >
-                        Bulan Sekarang
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setIsMonthPickerOpen(false)}
-                        className="text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 py-1 px-2 rounded hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer font-medium"
-                      >
-                        Tutup
-                      </button>
+                      <div className="flex items-center gap-1.5 font-semibold text-amber-600 dark:text-amber-400">
+                        <span className="w-2 h-2 rounded-full bg-amber-600 shrink-0" />
+                        <span>6.0–6.9 (PRC 1 Bag)</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 font-semibold text-blue-600 dark:text-blue-400">
+                        <span className="w-2 h-2 rounded-full bg-blue-600 shrink-0" />
+                        <span>7.0–8.9 (EPO 4x)</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 font-semibold text-emerald-600 dark:text-emerald-400">
+                        <span className="w-2 h-2 rounded-full bg-emerald-600 shrink-0" />
+                        <span>9.0–12.0 (EPO 1x)</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 font-semibold text-purple-600 dark:text-purple-400 col-span-2">
+                        <span className="w-2 h-2 rounded-full bg-purple-600 shrink-0" />
+                        <span>&gt; 12.0 (Hold / Tanpa EPO)</span>
+                      </div>
                     </div>
                   </div>
-                </>
-              )}
-            </div>
+
+                  <div className="border-t border-slate-100 dark:border-slate-800 pt-2.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                      Kode Matriks Harian
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 text-[10px]">
+                      <span className="px-1.5 py-0.5 rounded bg-rose-700 text-white font-bold">Cek = Cek HB</span>
+                      <span className="px-1.5 py-0.5 rounded bg-rose-800 text-white font-bold">PRC 2 = 2 Bag</span>
+                      <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white font-bold">PRC 1 = 1 Bag</span>
+                      <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-800 font-bold border border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800">2000 = EPO</span>
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white font-bold">✅ = Diberikan</span>
+                      <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white font-bold">✕ = Ditunda</span>
+                      <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white font-bold">→Tgl = Tukar</span>
+                      <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white font-bold">🩸 Update Hb</span>
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-900 font-bold border border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800">HD = Rutin</span>
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Pemilih Bulan Aktif Popover */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setPickerYear(currentYear);
+                setIsMonthPickerOpen(!isMonthPickerOpen);
+              }}
+              className="h-8 px-2.5 rounded-lg bg-rose-50/90 hover:bg-rose-100 dark:bg-rose-950/50 dark:hover:bg-rose-900/50 border border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-200 flex items-center gap-1.5 cursor-pointer transition font-bold text-xs select-none"
+              title="Pilih bulan & tahun"
+            >
+              <Calendar className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
+              <span className="capitalize">{monthLabel}</span>
+              <ChevronDown className={`w-3 h-3 text-rose-500 transition-transform duration-200 ${isMonthPickerOpen ? 'rotate-180' : ''}`} />
+            </button>
+
+            {isMonthPickerOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setIsMonthPickerOpen(false)}
+                />
+                <div className="absolute right-0 mt-1.5 z-50 w-72 bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700 p-3.5 text-slate-800 dark:text-slate-100 animate-in fade-in zoom-in-95 duration-100">
+                  <div className="flex items-center justify-between mb-3 pb-2.5 border-b border-slate-100 dark:border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => setPickerYear(y => y - 1)}
+                      className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition cursor-pointer"
+                      title="Tahun Sebelumnya"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <div className="flex items-center gap-1.5 font-bold text-sm text-slate-800 dark:text-slate-200">
+                      <span className="text-slate-500 dark:text-slate-400 text-xs">Tahun:</span>
+                      <span className="text-rose-600 dark:text-rose-400 font-extrabold text-base tracking-tight">{pickerYear}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPickerYear(y => y + 1)}
+                      className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition cursor-pointer"
+                      title="Tahun Selanjutnya"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1.5 mb-3">
+                    {INDONESIA_MONTH_LIST.map((m, idx) => {
+                      const isSelected = pickerYear === currentYear && (idx + 1) === currentMonthNum;
+                      return (
+                        <button
+                          key={m.num}
+                          type="button"
+                          onClick={() => {
+                            onMonthChange?.(`${pickerYear}-${m.num}`);
+                            setIsMonthPickerOpen(false);
+                          }}
+                          className={`py-2 px-2 text-xs font-bold rounded-lg text-center transition cursor-pointer ${
+                            isSelected
+                              ? 'bg-rose-600 text-white shadow-xs'
+                              : 'bg-slate-50 dark:bg-slate-800/80 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-700 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200/60 dark:border-slate-700/60'
+                          }`}
+                        >
+                          {m.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const now = new Date();
+                        const y = now.getFullYear();
+                        const m = String(now.getMonth() + 1).padStart(2, '0');
+                        onMonthChange?.(`${y}-${m}`);
+                        setIsMonthPickerOpen(false);
+                      }}
+                      className="text-rose-600 dark:text-rose-400 font-bold hover:underline py-1 px-1 rounded cursor-pointer"
+                    >
+                      Bulan Sekarang
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsMonthPickerOpen(false)}
+                      className="text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 py-1 px-2 rounded hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer font-medium"
+                    >
+                      Tutup
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         </div>
       </div>
 
-      {/* 3 DAFTAR SHEET TABS: SENIN-KAMIS, SELASA-JUMAT, RABU-SABTU */}
-      <div className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-850 px-3 pt-2 flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex items-center gap-1 overflow-x-auto pb-1 sm:pb-0">
-          <span className="text-xs font-bold text-rose-700 dark:text-rose-400 mr-1 hidden sm:inline flex items-center gap-1 shrink-0">
-            <Layers className="w-3.5 h-3.5" />
-            <span>Sheet:</span>
-          </span>
-
-          {/* Sheet 1: Senin - Kamis */}
+      {/* Daftar Sheet Tabs: Senin-Kamis, Selasa-Jumat, Rabu-Sabtu, Semua */}
+      <div className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-850 px-3 sm:px-5 pt-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1 overflow-x-auto">
           <button
+            type="button"
             onClick={() => setActiveSheetTab('Senin - Kamis')}
-            className={`h-8.5 px-3 rounded-t-lg font-semibold text-xs flex items-center gap-1.5 border-t-2 transition cursor-pointer shrink-0 ${
+            className={`h-8 px-3 rounded-t-lg font-semibold text-xs flex items-center gap-1.5 border-t-2 transition cursor-pointer shrink-0 ${
               activeSheetTab === 'Senin - Kamis'
-                ? 'bg-white dark:bg-slate-900 text-rose-700 dark:text-rose-300 border-rose-600 shadow-2xs font-bold'
+                ? 'bg-white dark:bg-slate-900 text-rose-700 dark:text-rose-300 border-rose-600 font-bold'
                 : 'text-slate-600 dark:text-slate-400 border-transparent hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
             <span>Senin - Kamis</span>
             {todayActiveSchedule === 'Senin - Kamis' && (
-              <span className="px-1.5 py-0.2 rounded text-[9px] bg-amber-400 text-amber-950 font-black shadow-2xs">
-                Hari Ini ({todayDayName})
-              </span>
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-500" title={`Jadwal Hari Ini (${todayDayName})`} />
             )}
-            <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 font-extrabold">
-              {countSeninKamis}
+            <span className="text-[10px] text-slate-400 dark:text-slate-500 font-bold">
+              ({countSeninKamis})
             </span>
           </button>
 
-          {/* Sheet 2: Selasa - Jumat */}
           <button
+            type="button"
             onClick={() => setActiveSheetTab('Selasa - Jumat')}
-            className={`h-8.5 px-3 rounded-t-lg font-semibold text-xs flex items-center gap-1.5 border-t-2 transition cursor-pointer shrink-0 ${
+            className={`h-8 px-3 rounded-t-lg font-semibold text-xs flex items-center gap-1.5 border-t-2 transition cursor-pointer shrink-0 ${
               activeSheetTab === 'Selasa - Jumat'
-                ? 'bg-white dark:bg-slate-900 text-rose-700 dark:text-rose-300 border-rose-600 shadow-2xs font-bold'
+                ? 'bg-white dark:bg-slate-900 text-rose-700 dark:text-rose-300 border-rose-600 font-bold'
                 : 'text-slate-600 dark:text-slate-400 border-transparent hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
             <span>Selasa - Jumat</span>
             {todayActiveSchedule === 'Selasa - Jumat' && (
-              <span className="px-1.5 py-0.2 rounded text-[9px] bg-amber-400 text-amber-950 font-black shadow-2xs">
-                Hari Ini ({todayDayName})
-              </span>
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-500" title={`Jadwal Hari Ini (${todayDayName})`} />
             )}
-            <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 font-extrabold">
-              {countSelasaJumat}
+            <span className="text-[10px] text-slate-400 dark:text-slate-500 font-bold">
+              ({countSelasaJumat})
             </span>
           </button>
 
-          {/* Sheet 3: Rabu - Sabtu */}
           <button
+            type="button"
             onClick={() => setActiveSheetTab('Rabu - Sabtu')}
-            className={`h-8.5 px-3 rounded-t-lg font-semibold text-xs flex items-center gap-1.5 border-t-2 transition cursor-pointer shrink-0 ${
+            className={`h-8 px-3 rounded-t-lg font-semibold text-xs flex items-center gap-1.5 border-t-2 transition cursor-pointer shrink-0 ${
               activeSheetTab === 'Rabu - Sabtu'
-                ? 'bg-white dark:bg-slate-900 text-rose-700 dark:text-rose-300 border-rose-600 shadow-2xs font-bold'
+                ? 'bg-white dark:bg-slate-900 text-rose-700 dark:text-rose-300 border-rose-600 font-bold'
                 : 'text-slate-600 dark:text-slate-400 border-transparent hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
             <span>Rabu - Sabtu</span>
             {todayActiveSchedule === 'Rabu - Sabtu' && (
-              <span className="px-1.5 py-0.2 rounded text-[9px] bg-amber-400 text-amber-950 font-black shadow-2xs">
-                Hari Ini ({todayDayName})
-              </span>
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-500" title={`Jadwal Hari Ini (${todayDayName})`} />
             )}
-            <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 font-extrabold">
-              {countRabuSabtu}
+            <span className="text-[10px] text-slate-400 dark:text-slate-500 font-bold">
+              ({countRabuSabtu})
             </span>
           </button>
 
-          {/* Semua Pasien */}
           <button
+            type="button"
             onClick={() => setActiveSheetTab('ALL')}
-            className={`h-8.5 px-3 rounded-t-lg font-medium text-xs border-t-2 transition cursor-pointer shrink-0 ${
+            className={`h-8 px-3 rounded-t-lg font-medium text-xs border-t-2 transition cursor-pointer shrink-0 ${
               activeSheetTab === 'ALL'
-                ? 'bg-white dark:bg-slate-900 text-rose-700 dark:text-white border-rose-600 shadow-2xs font-bold'
+                ? 'bg-white dark:bg-slate-900 text-rose-700 dark:text-white border-rose-600 font-bold'
                 : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 border-transparent'
             }`}
           >
             Semua ({patients.length})
           </button>
         </div>
+
+        <span className="hidden md:inline text-[11px] text-slate-400 dark:text-slate-500 pb-1">
+          Geser tabel ke kanan untuk melihat tgl 1–{totalDays}
+        </span>
       </div>
 
-      {/* BAR NAVIGASI MINGGU / 2-MINGGUAN & PENGALIH MODE TAMPILAN */}
-      {/* BAR INFORMASI MATRIKS SEBULAN PENUH */}
-      <div className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-850 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 flex items-center justify-center shadow-2xs shrink-0">
-            <CalendarDays className="w-4 h-4" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-bold text-slate-900 dark:text-white text-xs sm:text-sm">
-                Matriks Jadwal & Alokasi Sebulan Penuh
-              </span>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-700 text-white shadow-2xs">
-                Tanggal 1 – {totalDays} {currentMonthName} {currentYear}
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-2">
-              <span>{totalDays} Hari Terjadwal Lengkap</span>
-              {realTodayDate > 0 && (
-                <>
-                  <span>•</span>
-                  <span className="text-rose-600 dark:text-rose-400 font-semibold">
-                    Hari ini: {todayDayName}, {realTodayDate} {currentMonthName}
-                  </span>
-                </>
-              )}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-800 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 shadow-2xs">
-          <span className="font-semibold text-rose-700 dark:text-rose-400">💡 Petunjuk:</span>
-          <span>Geser tabel ke kanan (scroll) untuk menelusuri seluruh tanggal 1 s/d {totalDays}.</span>
-        </div>
-      </div>
-
-      {/* Toolbar Filter & Tombol Pilihan Shift */}
-      <div className="p-2.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2.5 text-xs">
-        <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
-          <div className="relative min-w-[160px] max-w-[220px] flex-1">
+      {/* Toolbar Filter Ringkas (Satu Baris Bersih) */}
+      <div className="px-3 sm:px-5 py-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 flex-1">
+          <div className="relative min-w-[170px] max-w-[230px] flex-1">
             <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
               placeholder="Cari nama / No. RM..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full h-8 pl-8 pr-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs bg-slate-50/60 dark:bg-slate-800/60 focus:outline-hidden focus:ring-1 focus:ring-rose-500"
+              className="w-full h-8 pl-8 pr-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs bg-slate-50/70 dark:bg-slate-800/60 focus:outline-hidden focus:ring-1 focus:ring-rose-500"
             />
           </div>
 
-          {/* TOMBOL PILIHAN SHIFT (PAGI & SIANG) */}
-          <div className="flex items-center p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
+          {/* Filter Shift Pagi / Siang */}
+          <div className="flex items-center p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200/80 dark:border-slate-700">
             <button
               type="button"
               onClick={() => setSelectedShiftFilter(selectedShiftFilter === 'Shift 1 (Pagi)' ? 'ALL' : 'Shift 1 (Pagi)')}
@@ -1187,17 +1159,10 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                   ? 'bg-rose-700 text-white shadow-2xs'
                   : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-700'
               }`}
-              title="Filter pasien Shift 1 (Pagi - 07:00 WIB)"
+              title="Filter Shift 1 (Pagi - 07:00 WIB)"
             >
               <Sun className="w-3.5 h-3.5 text-amber-500" />
-              <span>Shift 1 (Pagi)</span>
-              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
-                selectedShiftFilter === 'Shift 1 (Pagi)'
-                  ? 'bg-rose-900 text-white'
-                  : 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300'
-              }`}>
-                {countCurrentSheetPagi}
-              </span>
+              <span>Pagi ({countCurrentSheetPagi})</span>
             </button>
 
             <button
@@ -1205,95 +1170,45 @@ export const PatientTable: React.FC<PatientTableProps> = ({
               onClick={() => setSelectedShiftFilter(selectedShiftFilter === 'Shift 2 (Siang)' ? 'ALL' : 'Shift 2 (Siang)')}
               className={`h-7 px-2.5 rounded-md font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer ${
                 selectedShiftFilter === 'Shift 2 (Siang)'
-                  ? 'bg-amber-600 text-white shadow-2xs'
-                  : 'text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-slate-750'
+                  ? 'bg-rose-700 text-white shadow-2xs'
+                  : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-700'
               }`}
-              title="Filter pasien Shift 2 (Siang - 12:30 WIB)"
+              title="Filter Shift 2 (Siang - 12:30 WIB)"
             >
               <Sunset className="w-3.5 h-3.5 text-amber-500" />
-              <span>Shift 2 (Siang)</span>
-              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
-                selectedShiftFilter === 'Shift 2 (Siang)'
-                  ? 'bg-amber-800 text-white'
-                  : 'bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300'
-              }`}>
-                {countCurrentSheetSiang}
-              </span>
+              <span>Siang ({countCurrentSheetSiang})</span>
             </button>
           </div>
 
-          {/* FILTER STATUS KEAKTIFAN PASIEN */}
-          <div className="flex items-center p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
-            <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 px-1.5 flex items-center gap-1">
-              <HeartPulse className="w-3 h-3 text-rose-500" />
-              <span className="hidden sm:inline">Status:</span>
-            </span>
-            <select
-              value={selectedStatusFilter}
-              onChange={(e) => setSelectedStatusFilter(e.target.value)}
-              className="h-7 px-2 rounded-md font-bold text-xs bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 focus:outline-hidden cursor-pointer"
-              title="Filter tampilan pasien berdasarkan status keaktifan"
-            >
-              <option value="ALL">Semua Status ({patients.length})</option>
-              <option value="Aktif">🟢 Aktif ({countAktif})</option>
-              <option value="NON_AKTIF">⚠️ Seluruh Non-Aktif ({countNonAktif})</option>
-              <option value="Meninggal Dunia">⬛ Meninggal Dunia ({countMeninggal})</option>
-              <option value="Pindah RS">🚗 Pindah RS ({countPindah})</option>
-              <option value="Rawat Inap">🏥 Rawat Inap ({countRanap})</option>
-              <option value="Berhenti HD">⏸️ Berhenti HD ({countBerhenti})</option>
-            </select>
-          </div>
+          {/* Filter Status Pasien */}
+          <select
+            value={selectedStatusFilter}
+            onChange={(e) => setSelectedStatusFilter(e.target.value)}
+            className="h-8 px-2.5 rounded-lg font-semibold text-xs bg-slate-50/70 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 focus:outline-hidden cursor-pointer"
+            title="Filter berdasarkan status pasien"
+          >
+            <option value="ALL">Semua Status ({patients.length})</option>
+            <option value="Aktif">Aktif ({countAktif})</option>
+            <option value="NON_AKTIF">Non-Aktif ({countNonAktif})</option>
+            <option value="Meninggal Dunia">Meninggal Dunia ({countMeninggal})</option>
+            <option value="Pindah RS">Pindah RS ({countPindah})</option>
+            <option value="Rawat Inap">Rawat Inap ({countRanap})</option>
+            <option value="Berhenti HD">Berhenti HD ({countBerhenti})</option>
+          </select>
 
-          {/* INDIKATOR & PENGATUR URUTAN ABJAD NAMA OTOMATIS */}
+          {/* Urutan Abjad */}
           <button
             type="button"
             onClick={() => setSortOrder(prev => prev === 'ASC' ? 'DESC' : 'ASC')}
-            className={`h-7 px-2.5 rounded-lg border flex items-center gap-1.5 font-bold text-xs shadow-2xs transition cursor-pointer select-none ${
-              sortOrder === 'ASC'
-                ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-300 dark:border-rose-800 text-rose-900 dark:text-rose-200'
-                : 'bg-indigo-50 dark:bg-indigo-950/40 border-indigo-300 dark:border-indigo-800 text-indigo-900 dark:text-indigo-200'
-            }`}
-            title={`Otomatis mengurutkan nama pasien sesuai abjad (${sortOrder === 'ASC' ? 'A s/d Z' : 'Z s/d A'}). Klik untuk membalik.`}
+            className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center gap-1.5 font-semibold text-xs transition cursor-pointer select-none"
+            title={`Urut abjad nama pasien (${sortOrder === 'ASC' ? 'A-Z' : 'Z-A'}). Klik untuk balik.`}
           >
-            <span className="text-xs">🔤</span>
-            <span className="hidden sm:inline">Urut Abjad:</span>
-            <span className="px-1.5 py-0.2 rounded bg-white dark:bg-slate-900 text-[10px] font-black shadow-2xs border border-slate-200 dark:border-slate-700">
-              {sortOrder === 'ASC' ? 'A → Z ↑' : 'Z → A ↓'}
-            </span>
+            <span>Nama: {sortOrder === 'ASC' ? 'A → Z' : 'Z → A'}</span>
           </button>
         </div>
 
-        {/* Legend Kode Minimalis Sesuai Permintaan */}
-        <div className="flex items-center gap-1 text-[10px] text-slate-600 dark:text-slate-300 flex-wrap">
-          <span className="font-semibold text-slate-400 mr-0.5">Legenda:</span>
-          <span className="px-1.5 py-0.2 rounded text-[9px] bg-rose-700 text-white font-bold" title="Cek HB Lab Awal Bulan (Tanpa EPO)">
-            Cek = Cek HB
-          </span>
-          <span className="px-1.5 py-0.2 rounded text-[9px] bg-rose-800 text-white font-bold" title="Transfusi Protokol 2">
-            PRC 2 = Transfusi 2 Bag
-          </span>
-          <span className="px-1.5 py-0.2 rounded text-[9px] bg-amber-600 text-white font-bold" title="Transfusi Protokol 1">
-            PRC 1 = Transfusi 1 Bag
-          </span>
-          <span className="px-1.5 py-0.2 rounded text-[9px] bg-rose-50 text-rose-800 font-bold border border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800" title="Terjadwal EPO">
-            2000 = Jadwal EPO
-          </span>
-          <span className="px-1.5 py-0.2 rounded text-[9px] bg-emerald-600 text-white font-bold" title="EPO Diberikan">
-            ✅ = Diberikan
-          </span>
-          <span className="px-1.5 py-0.2 rounded text-[9px] bg-rose-600 text-white font-bold inline-flex items-center gap-1" title="Ditunda (Ke Hari Ke-2)">
-            <span>✕ Ditunda</span>
-          </span>
-          <span className="px-1.5 py-0.2 rounded text-[9px] bg-amber-600 text-white font-bold inline-flex items-center gap-1" title="Sesi Dipindah (Reschedule Tukar Hari)">
-            <span>→Tgl = Reschedule</span>
-          </span>
-          <span className="px-1.5 py-0.2 rounded text-[9px] bg-rose-600 text-white font-bold inline-flex items-center gap-0.5 shadow-2xs" title="Sesi yang memuat tindakan Update Nilai Hb">
-            <span>🩸</span>
-            <span>Update Hb</span>
-          </span>
-          <span className="px-1.5 py-0.2 rounded text-[9px] bg-emerald-50 text-emerald-900 font-bold border border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800" title="Sesi Rutin">
-            HD = Rutin
-          </span>
+        <div className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
+          Menampilkan <strong className="text-slate-800 dark:text-slate-200">{filteredPatients.length}</strong> pasien
         </div>
       </div>
 
