@@ -899,27 +899,60 @@ function getRawDateDoseDisplayInfo(
         doseIU,
       };
     }
+    const detectCatchUpSource = (): number | undefined => {
+      if (existingRecord.postponedFromDate) return existingRecord.postponedFromDate;
+      if (existingRecord.rescheduledFromDate) return existingRecord.rescheduledFromDate;
+      if (existingRecord.notes) {
+        const match = existingRecord.notes.match(/pengalihan\s+dari\s+(?:penundaan\s+)?tgl\s+(\d+)/i);
+        if (match?.[1]) {
+          const parsedDay = parseInt(match[1], 10);
+          if (parsedDay >= 1 && parsedDay <= 31) return parsedDay;
+        }
+      }
+      const prevEntry = Object.entries(patient.dailyRecords || {}).find(([d, r]) => {
+        if (r.status !== 'Tunda') return false;
+        const pDate = parseInt(d, 10);
+        if (r.postponedToDate === dateNumber) return true;
+        const pSession = sessions.find((s) => s.dateNumber === pDate);
+        const nextSess = pSession ? sessions.find((s) => s.sessionIndex === pSession.sessionIndex + 1) : null;
+        return Boolean(nextSess && nextSess.dateNumber === dateNumber);
+      });
+      if (prevEntry) return parseInt(prevEntry[0], 10);
+      return undefined;
+    };
+
     if (existingRecord.customCellText) {
       const code = existingRecord.customCellText;
+      const isEpoActiveOrGiven =
+        existingRecord.status === 'Diberikan' ||
+        code === '✅' ||
+        code === '2000' ||
+        code === '4000';
+      const catchUpSrc = isEpoActiveOrGiven ? detectCatchUpSource() : existingRecord.postponedFromDate;
       return {
         isHD: true,
         isHbCheck,
         isPrimary,
         pairedDate,
         cellCode: code,
-        title: `${code}${existingRecord.doseIU ? ` (${existingRecord.doseIU} IU)` : ''}${existingRecord.notes ? ` • ${existingRecord.notes}` : ''}`,
-        isCatchUp: Boolean(existingRecord.postponedFromDate),
+        title: `${code}${existingRecord.doseIU ? ` (${existingRecord.doseIU} IU)` : ''}${
+          catchUpSrc && !existingRecord.notes?.toLowerCase().includes('pengalihan')
+            ? ` (Pengalihan dari penundaan tgl ${catchUpSrc})`
+            : ''
+        }${existingRecord.notes ? ` • ${existingRecord.notes}` : ''}`,
+        isCatchUp: Boolean(catchUpSrc),
         canTakeAction: true,
         currentStatus: existingRecord.status,
         postponedToDate: existingRecord.postponedToDate,
-        postponedFromDate: existingRecord.postponedFromDate,
+        postponedFromDate: existingRecord.postponedFromDate || catchUpSrc,
         customCellText: code,
         doseIU: existingRecord.doseIU,
       };
     }
     if (existingRecord.status === 'Diberikan') {
-      const catchUpText = existingRecord.postponedFromDate
-        ? ` (Pengalihan dari penundaan tgl ${existingRecord.postponedFromDate})`
+      const catchUpSrc = detectCatchUpSource();
+      const catchUpText = catchUpSrc
+        ? ` (Pengalihan dari penundaan tgl ${catchUpSrc})`
         : '';
       const doseText = existingRecord.doseIU ? `${existingRecord.doseIU} IU` : '2000 IU';
       return {
@@ -929,10 +962,10 @@ function getRawDateDoseDisplayInfo(
         pairedDate,
         cellCode: '✅',
         title: `✅ = EPO Diberikan (${doseText})${catchUpText}${existingRecord.administeredAt ? ' (' + existingRecord.administeredAt + ')' : ''}`,
-        isCatchUp: Boolean(existingRecord.postponedFromDate),
+        isCatchUp: Boolean(catchUpSrc),
         canTakeAction: true,
         currentStatus: 'Diberikan',
-        postponedFromDate: existingRecord.postponedFromDate,
+        postponedFromDate: existingRecord.postponedFromDate || catchUpSrc,
         doseIU: existingRecord.doseIU,
       };
     }

@@ -28,65 +28,85 @@ export const DashboardStats: React.FC<DashboardStatsProps> = ({
   const [showLogistics, setShowLogistics] = useState(false);
   const totalPatients = patients.length;
 
-  const rawatInap2Bag = patients.filter(
+  const isStoppedPatient = (p: PatientRecord) =>
+    p.patientStatus === 'Meninggal Dunia' ||
+    p.patientStatus === 'Pindah RS' ||
+    p.patientStatus === 'Berhenti HD';
+
+  const activePatients = patients.filter((p) => !isStoppedPatient(p));
+
+  const rawatInap2Bag = activePatients.filter(
     (p) =>
       getEffectivePatientRecommendation(p, selectedMonth, activeMonthMode).category ===
       'TRANSFUSI_2_RAWAT_INAP'
   );
-  const transfusi1Bag = patients.filter(
+  const transfusi1Bag = activePatients.filter(
     (p) =>
       getEffectivePatientRecommendation(p, selectedMonth, activeMonthMode).category ===
       'TRANSFUSI_1_KANTONG'
   );
   const totalBagsPrNeeded = rawatInap2Bag.length * 2 + transfusi1Bag.length;
 
-  const epo4x = patients.filter(
+  const epo4x = activePatients.filter(
     (p) =>
       getEffectivePatientRecommendation(p, selectedMonth, activeMonthMode).category ===
       'EPO_4X_2000'
   );
-  const epo1x = patients.filter(
+  const epo1x = activePatients.filter(
     (p) =>
       getEffectivePatientRecommendation(p, selectedMonth, activeMonthMode).category ===
       'EPO_1X_2000'
   );
-  const totalEpoVialsNeeded = patients.reduce(
+  const totalEpoVialsNeeded = activePatients.reduce(
     (sum, p) =>
       sum +
       (getEffectivePatientRecommendation(p, selectedMonth, activeMonthMode).totalEpoVials || 0),
     0
   );
 
-  let administeredDoses = 0;
+  let totalUsedVials = 0;
+  let targetFulfilledDoses = 0;
   patients.forEach((p) => {
-    let countInDaily = 0;
+    let vialsInDaily = 0;
     if (p.dailyRecords) {
       Object.values(p.dailyRecords).forEach((r) => {
-        if (r.status === 'Diberikan') countInDaily++;
+        if (r.status === 'Diberikan') {
+          vialsInDaily += r.doseIU === 4000 ? 2 : 1;
+        }
       });
     }
-    let countInWeeks = 0;
+    let vialsInWeeks = 0;
     ['week1', 'week2', 'week3', 'week4'].forEach((w) => {
-      if ((p.weeks as any)[w]?.status === 'Diberikan') {
-        countInWeeks++;
+      const wk = (p.weeks as any)?.[w];
+      if (wk?.status === 'Diberikan') {
+        vialsInWeeks += wk?.doseIU === 4000 ? 2 : 1;
       }
     });
-    administeredDoses += Math.max(countInDaily, countInWeeks);
+    const givenVials = Math.max(vialsInDaily, vialsInWeeks);
+    totalUsedVials += givenVials;
+
+    if (!isStoppedPatient(p)) {
+      const patientTarget =
+        getEffectivePatientRecommendation(p, selectedMonth, activeMonthMode).totalEpoVials || 0;
+      targetFulfilledDoses += Math.min(givenVials, patientTarget);
+    }
   });
 
-  const holdEpo = patients.filter(
+  const extraOutsideTargetVials = Math.max(0, totalUsedVials - targetFulfilledDoses);
+
+  const holdEpo = activePatients.filter(
     (p) =>
       getEffectivePatientRecommendation(p, selectedMonth, activeMonthMode).category ===
       'HOLD_EVALUASI'
   );
-  const pendingHbPatients = patients.filter(
+  const pendingHbPatients = activePatients.filter(
     (p) =>
       getEffectivePatientRecommendation(p, selectedMonth, activeMonthMode).category ===
       'MENUNGGU_HASIL_LAB'
   );
 
   const progressPercent =
-    totalEpoVialsNeeded > 0 ? Math.round((administeredDoses / totalEpoVialsNeeded) * 100) : 0;
+    totalEpoVialsNeeded > 0 ? Math.round((targetFulfilledDoses / totalEpoVialsNeeded) * 100) : 0;
 
   return (
     <div className="space-y-3">
@@ -193,19 +213,27 @@ export const DashboardStats: React.FC<DashboardStatsProps> = ({
           </div>
           <div className="my-1.5 flex items-baseline gap-1.5">
             <span className="text-2xl font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400 leading-none">
-              {administeredDoses}/{totalEpoVialsNeeded}
+              {targetFulfilledDoses}/{totalEpoVialsNeeded}
             </span>
             <span className="text-xs font-semibold text-emerald-600 font-mono">
               ({progressPercent}%)
             </span>
           </div>
-          <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800">
+          <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 space-y-1">
             <div className="w-full bg-slate-100 dark:bg-slate-800 rounded-full h-1.5 overflow-hidden">
               <div
                 className="bg-emerald-500 h-1.5 rounded-full transition-all duration-500"
                 style={{ width: `${Math.min(progressPercent, 100)}%` }}
               />
             </div>
+            {extraOutsideTargetVials > 0 && (
+              <div
+                className="text-[10px] text-slate-500 dark:text-slate-400 truncate"
+                title={`Total vial EPO yang sudah diberikan adalah ${totalUsedVials} vial (${targetFulfilledDoses} sesuai target + ${extraOutsideTargetVials} vial sebelum Update Hb / di luar target).`}
+              >
+                Terpakai <strong className="font-mono text-slate-700 dark:text-slate-200">{totalUsedVials}</strong> vial (+{extraOutsideTargetVials} pra-Update Hb)
+              </div>
+            )}
           </div>
         </div>
       </div>

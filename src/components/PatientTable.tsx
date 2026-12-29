@@ -98,11 +98,10 @@ const HbUpdateBadge: React.FC<{ info: DateDoseInfo; patientHb?: number }> = ({ i
 
   return (
     <span 
-      className="absolute -top-1.5 -right-1 bg-rose-600 hover:bg-rose-700 text-white font-black text-[7.5px] px-1 py-0.2 rounded-full shadow-md border border-white dark:border-slate-900 flex items-center gap-0.5 z-20 animate-pulse tracking-tight select-none pointer-events-none"
+      className="absolute -top-1.5 -right-1 bg-rose-600 text-white font-bold text-[7px] px-1 py-[1px] rounded-full shadow-xs border border-white dark:border-slate-900 leading-none z-20 select-none pointer-events-none"
       title={`UPDATE HB: ${hbDisplay ? `${hbDisplay} g/dL` : 'Tercatat'}`}
     >
-      <span className="text-[7.5px] leading-none">🩸</span>
-      <span className="leading-none">{hbDisplay ? hbDisplay : 'Hb'}</span>
+      Hb {hbDisplay || ''}
     </span>
   );
 };
@@ -490,27 +489,32 @@ export const PatientTable: React.FC<PatientTableProps> = ({
           </span>
         </td>
 
-        {/* Kolom Tanggal Sebulan Penuh (Ukuran Lega & Nyaman Dilihat: min-w-[48px] max-w-[54px], Tinggi h-8.5 sm:h-9) */}
+        {/* Kolom Tanggal Sebulan Penuh (Ukuran Seragam & Rapi) */}
         {displayedDays.map((day) => {
           const info = getDateDoseDisplayInfo(patient, day.dateNumber, monthInfo, activeMonthMode);
-          const cellWidthClass = 'w-[48px] min-w-[48px] max-w-[54px] p-0.5';
+          const cellTdBase = `w-[54px] min-w-[54px] max-w-[58px] p-[3px] text-center align-middle border-l border-slate-100 dark:border-slate-800/70 ${
+            info.isHbUpdateDate ? 'bg-rose-50/70 dark:bg-rose-950/30' : ''
+          }`;
+          const btnBase = `w-full h-9 px-0.5 rounded-md transition cursor-pointer flex flex-col items-center justify-center leading-none gap-[2px] whitespace-nowrap relative ${
+            info.isHbUpdateDate ? 'ring-2 ring-rose-500 ring-offset-1 dark:ring-offset-slate-900' : ''
+          }`;
 
           if (!info.isHD) {
             return (
               <td
                 key={day.dateNumber}
-                className={`text-center text-slate-300 dark:text-slate-700 bg-slate-50/40 dark:bg-slate-900/40 font-mono ${cellWidthClass} ${info.isHbUpdateDate ? 'bg-rose-50/70 dark:bg-rose-950/40' : ''}`}
+                className={`${cellTdBase} bg-slate-50/40 dark:bg-slate-900/30`}
               >
                 <button
                   type="button"
                   onClick={(e) => handleCellClick(patient, day.dateNumber, info, e)}
-                  className={`w-full h-8.5 sm:h-9 rounded-lg font-mono text-slate-300 dark:text-slate-600 hover:text-indigo-600 hover:bg-indigo-50/60 dark:hover:bg-indigo-950/40 text-xs font-bold transition cursor-pointer flex items-center justify-center relative ${
-                    info.isHbUpdateDate ? 'ring-2 ring-rose-500 ring-offset-1 dark:ring-offset-slate-900 shadow-xs text-rose-600 dark:text-rose-400' : ''
+                  className={`${btnBase} font-mono text-slate-300 dark:text-slate-600 hover:text-indigo-600 hover:bg-indigo-50/60 dark:hover:bg-indigo-950/40 text-[11px] font-semibold ${
+                    info.isHbUpdateDate ? 'text-rose-600 dark:text-rose-400' : ''
                   }`}
                   title={info.title || `Hari Bebas (Tgl ${day.dateNumber}) — Klik untuk reschedule tukar hari atau tambah sesi HD`}
                 >
                   <HbUpdateBadge info={info} patientHb={effectiveHb} />
-                  -
+                  <span>–</span>
                 </button>
               </td>
             );
@@ -519,23 +523,16 @@ export const PatientTable: React.FC<PatientTableProps> = ({
           if (info.rescheduledToDate || info.cellCode?.startsWith('→')) {
             const targetDate = info.rescheduledToDate || (info.cellCode.startsWith('→') ? info.cellCode.replace('→', '') : '');
             return (
-              <td key={day.dateNumber} className={`text-center bg-amber-50 dark:bg-amber-950/40 ${cellWidthClass} ${info.isHbUpdateDate ? 'bg-rose-50/70 dark:bg-rose-950/40' : ''}`}>
+              <td key={day.dateNumber} className={cellTdBase}>
                 <button
                   type="button"
                   onClick={(e) => handleCellClick(patient, day.dateNumber, info, e)}
-                  className={`w-full h-8.5 sm:h-9 px-0.5 rounded-lg font-black bg-amber-600 hover:bg-amber-700 active:bg-amber-800 text-white shadow-2xs transition cursor-pointer flex flex-col items-center justify-center leading-none relative ${
-                    info.isHbUpdateDate ? 'ring-2 ring-rose-500 ring-offset-1 dark:ring-offset-slate-900 shadow-md' : ''
-                  }`}
+                  className={`${btnBase} bg-amber-600 hover:bg-amber-700 active:bg-amber-800 text-white shadow-2xs`}
                   title={`${info.title} — Klik untuk batalkan atau ganti tanggal reschedule`}
                 >
                   <HbUpdateBadge info={info} patientHb={effectiveHb} />
-                  <span className="text-[10px] font-black leading-tight text-white flex items-center justify-center gap-0.5">
-                    <span>➔</span>
-                    <span>Tgl {targetDate}</span>
-                  </span>
-                  <span className="text-[7px] text-amber-100 font-extrabold mt-0.5 uppercase tracking-tight">
-                    Tukar
-                  </span>
+                  <span className="text-[10px] font-bold tracking-tight">→ {targetDate}</span>
+                  <span className="text-[7.5px] font-medium text-amber-100">Tukar</span>
                 </button>
               </td>
             );
@@ -543,22 +540,16 @@ export const PatientTable: React.FC<PatientTableProps> = ({
 
           if (info.rescheduledFromDate && info.cellCode === 'HD') {
             return (
-              <td key={day.dateNumber} className={`text-center bg-emerald-50 dark:bg-emerald-950/40 ${cellWidthClass} ${info.isHbUpdateDate ? 'bg-rose-50/70 dark:bg-rose-950/40' : ''}`}>
+              <td key={day.dateNumber} className={cellTdBase}>
                 <button
                   type="button"
                   onClick={(e) => handleCellClick(patient, day.dateNumber, info, e)}
-                  className={`w-full h-8.5 sm:h-9 px-0.5 rounded-lg font-black bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white shadow-2xs transition cursor-pointer flex flex-col items-center justify-center leading-none border border-amber-400 relative ${
-                    info.isHbUpdateDate ? 'ring-2 ring-rose-500 ring-offset-1 dark:ring-offset-slate-900 shadow-md' : ''
-                  }`}
+                  className={`${btnBase} bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white border border-amber-400 shadow-2xs`}
                   title={`${info.title} — Klik untuk ubah tindakan / status`}
                 >
                   <HbUpdateBadge info={info} patientHb={effectiveHb} />
-                  <span className="text-[10px] font-black leading-tight text-white">
-                    HD*
-                  </span>
-                  <span className="text-[7px] text-amber-200 font-extrabold mt-0.5">
-                    Dari {info.rescheduledFromDate}
-                  </span>
+                  <span className="text-[10px] font-bold tracking-tight">HD*</span>
+                  <span className="text-[7.5px] font-medium text-amber-100">dr. {info.rescheduledFromDate}</span>
                 </button>
               </td>
             );
@@ -566,20 +557,16 @@ export const PatientTable: React.FC<PatientTableProps> = ({
 
           if (info.cellCode === 'PRC 2') {
             return (
-              <td key={day.dateNumber} className={`text-center bg-rose-50 dark:bg-rose-950/40 ${cellWidthClass} ${info.isHbUpdateDate ? 'ring-1 ring-rose-300' : ''}`}>
+              <td key={day.dateNumber} className={cellTdBase}>
                 <button
                   type="button"
                   onClick={(e) => handleCellClick(patient, day.dateNumber, info, e)}
-                  className={`w-full h-8.5 sm:h-9 px-0.5 rounded-lg font-black bg-rose-600 hover:bg-rose-700 active:bg-rose-800 text-white shadow-2xs transition cursor-pointer flex flex-col items-center justify-center leading-none relative ${
-                    info.isHbUpdateDate ? 'ring-2 ring-rose-400 ring-offset-1 dark:ring-offset-slate-900 shadow-md' : ''
-                  }`}
+                  className={`${btnBase} bg-rose-600 hover:bg-rose-700 active:bg-rose-800 text-white shadow-2xs`}
                   title={`${info.title} — Klik untuk ubah tindakan / status`}
                 >
                   <HbUpdateBadge info={info} patientHb={effectiveHb} />
-                  <span className="text-[10px] font-black leading-tight text-white">
-                    PRC 2
-                  </span>
-                  <span className="text-[7.5px] text-rose-100 font-semibold mt-0.5">2 Bag</span>
+                  <span className="text-[10px] font-bold tracking-tight">PRC 2</span>
+                  <span className="text-[7.5px] font-medium text-rose-100">2 Bag</span>
                 </button>
               </td>
             );
@@ -587,20 +574,16 @@ export const PatientTable: React.FC<PatientTableProps> = ({
 
           if (info.cellCode === 'PRC 1') {
             return (
-              <td key={day.dateNumber} className={`text-center bg-amber-50 dark:bg-amber-950/40 ${cellWidthClass} ${info.isHbUpdateDate ? 'bg-rose-50/70 dark:bg-rose-950/40' : ''}`}>
+              <td key={day.dateNumber} className={cellTdBase}>
                 <button
                   type="button"
                   onClick={(e) => handleCellClick(patient, day.dateNumber, info, e)}
-                  className={`w-full h-8.5 sm:h-9 px-0.5 rounded-lg font-black bg-amber-500 hover:bg-amber-600 active:bg-amber-700 text-white shadow-2xs transition cursor-pointer flex flex-col items-center justify-center leading-none relative ${
-                    info.isHbUpdateDate ? 'ring-2 ring-rose-500 ring-offset-1 dark:ring-offset-slate-900 shadow-md' : ''
-                  }`}
+                  className={`${btnBase} bg-amber-500 hover:bg-amber-600 active:bg-amber-700 text-white shadow-2xs`}
                   title={`${info.title} — Klik untuk ubah tindakan / status`}
                 >
                   <HbUpdateBadge info={info} patientHb={effectiveHb} />
-                  <span className="text-[10px] font-black leading-tight text-white">
-                    PRC 1
-                  </span>
-                  <span className="text-[7.5px] text-amber-100 font-semibold mt-0.5">1 Bag</span>
+                  <span className="text-[10px] font-bold tracking-tight">PRC 1</span>
+                  <span className="text-[7.5px] font-medium text-amber-100">1 Bag</span>
                 </button>
               </td>
             );
@@ -608,20 +591,16 @@ export const PatientTable: React.FC<PatientTableProps> = ({
 
           if (info.cellCode === '4000') {
             return (
-              <td key={day.dateNumber} className={`text-center bg-purple-50 dark:bg-purple-950/40 ${cellWidthClass} ${info.isHbUpdateDate ? 'bg-rose-50/70 dark:bg-rose-950/40' : ''}`}>
+              <td key={day.dateNumber} className={cellTdBase}>
                 <button
                   type="button"
                   onClick={(e) => handleCellClick(patient, day.dateNumber, info, e)}
-                  className={`w-full h-8.5 sm:h-9 px-0.5 rounded-lg font-black bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white shadow-2xs transition cursor-pointer flex flex-col items-center justify-center leading-none relative ${
-                    info.isHbUpdateDate ? 'ring-2 ring-rose-500 ring-offset-1 dark:ring-offset-slate-900 shadow-md' : ''
-                  }`}
+                  className={`${btnBase} bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white shadow-2xs`}
                   title={`${info.title} — Klik untuk ubah tindakan / status`}
                 >
                   <HbUpdateBadge info={info} patientHb={effectiveHb} />
-                  <span className="text-[10px] font-black leading-tight text-white">
-                    4000
-                  </span>
-                  <span className="text-[7.5px] text-indigo-100 font-semibold mt-0.5">2 Amp</span>
+                  <span className="text-[10px] font-bold font-mono tabular-nums">4000</span>
+                  <span className="text-[7.5px] font-medium text-indigo-100">2 Amp</span>
                 </button>
               </td>
             );
@@ -634,25 +613,21 @@ export const PatientTable: React.FC<PatientTableProps> = ({
             const isPostponed = labStatus === 'Ditunda';
 
             return (
-              <td key={day.dateNumber} className={`text-center ${cellWidthClass} ${info.isHbUpdateDate ? 'bg-rose-50/70 dark:bg-rose-950/40' : ''}`}>
+              <td key={day.dateNumber} className={cellTdBase}>
                 <button
                   type="button"
                   onClick={(e) => handleCellClick(patient, day.dateNumber, info, e)}
-                  className={`w-full h-8.5 sm:h-9 px-0.5 rounded-lg font-black transition cursor-pointer flex flex-col items-center justify-center leading-none shadow-2xs relative ${
-                    info.isHbUpdateDate ? 'ring-2 ring-rose-500 ring-offset-1 dark:ring-offset-slate-900 shadow-md' : ''
-                  } ${
+                  className={`${btnBase} shadow-2xs ${
                     isHbNotInput
-                      ? 'bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white shadow-2xs'
-                      : 'bg-sky-100 text-blue-900 border border-blue-300 hover:bg-sky-200 active:bg-sky-300 dark:bg-sky-950/70 dark:text-sky-200 dark:border-sky-700'
+                      ? 'bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white'
+                      : 'bg-sky-50 text-blue-900 border border-blue-300 hover:bg-sky-100 dark:bg-sky-950/60 dark:text-sky-200 dark:border-sky-700'
                   }`}
                   title={`${info.title} — Klik untuk ubah tindakan / status`}
                 >
                   <HbUpdateBadge info={info} patientHb={effectiveHb} />
-                  <span className={`text-[10px] font-black leading-tight tracking-tight ${isHbNotInput ? 'text-white' : 'text-blue-950 dark:text-blue-100'}`}>
-                    🩸 Cek
-                  </span>
-                  <span 
-                    className={`text-[7px] leading-tight font-extrabold flex items-center justify-center mt-0.5 ${
+                  <span className="text-[10px] font-bold tracking-tight">Cek</span>
+                  <span
+                    className={`text-[7.5px] font-medium ${
                       isHbNotInput
                         ? 'text-indigo-100'
                         : isDone
@@ -662,7 +637,7 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                         : 'text-blue-700 dark:text-sky-300'
                     }`}
                   >
-                    {isDone ? '✓ Lab' : isPostponed ? '⚠️ Tunda' : 'Lab'}
+                    {isDone ? '✓ Lab' : isPostponed ? 'Tunda' : 'Lab'}
                   </span>
                 </button>
               </td>
@@ -670,23 +645,30 @@ export const PatientTable: React.FC<PatientTableProps> = ({
           }
 
           if (info.cellCode === '✅') {
-            patientEpoGiven++;
+            patientEpoGiven += info.doseIU === 4000 ? 2 : 1;
+            const isPostponedGiven = Boolean(info.isCatchUp);
             return (
-              <td key={day.dateNumber} className={`text-center bg-emerald-50 dark:bg-emerald-950/30 ${cellWidthClass} ${info.isHbUpdateDate ? 'bg-rose-50/70 dark:bg-rose-950/40' : ''}`}>
+              <td key={day.dateNumber} className={cellTdBase}>
                 <button
                   type="button"
                   onClick={(e) => handleCellClick(patient, day.dateNumber, info, e)}
-                  className={`w-full h-8.5 sm:h-9 px-0.5 rounded-lg font-black bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white shadow-2xs transition cursor-pointer flex flex-col items-center justify-center leading-none relative ${
-                    info.isHbUpdateDate ? 'ring-2 ring-rose-500 ring-offset-1 dark:ring-offset-slate-900 shadow-md' : ''
+                  className={`${btnBase} text-white shadow-2xs ${
+                    isPostponedGiven
+                      ? 'bg-indigo-700 hover:bg-indigo-800 active:bg-indigo-900'
+                      : 'bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800'
                   }`}
                   title={`${info.title} — Klik tombol untuk ubah status`}
                 >
                   <HbUpdateBadge info={info} patientHb={effectiveHb} />
-                  <span className="text-[10px] leading-tight font-black flex items-center justify-center gap-0.5 text-white">
-                    ✅ 2000
+                  <span className="text-[10px] font-bold font-mono tabular-nums">
+                    ✓ {info.doseIU === 4000 ? '4000' : '2000'}
                   </span>
-                  <span className="text-[7.5px] leading-tight text-emerald-100 font-bold mt-0.5">
-                    {info.isCatchUp ? 'Alih' : 'Diberikan'}
+                  <span
+                    className={`text-[7.5px] font-medium ${
+                      isPostponedGiven ? 'text-indigo-100' : 'text-emerald-100'
+                    }`}
+                  >
+                    {isPostponedGiven ? 'Alih' : 'Diberikan'}
                   </span>
                 </button>
               </td>
@@ -695,22 +677,16 @@ export const PatientTable: React.FC<PatientTableProps> = ({
 
           if (info.cellCode === '❌') {
             return (
-              <td key={day.dateNumber} className={`text-center bg-red-50 dark:bg-red-950/30 ${cellWidthClass} ${info.isHbUpdateDate ? 'bg-rose-50/70 dark:bg-rose-950/40' : ''}`}>
+              <td key={day.dateNumber} className={cellTdBase}>
                 <button
                   type="button"
                   onClick={(e) => handleCellClick(patient, day.dateNumber, info, e)}
-                  className={`w-full h-8.5 sm:h-9 px-0.5 rounded-lg font-black bg-red-600 hover:bg-red-700 active:bg-red-800 text-white shadow-2xs transition cursor-pointer flex flex-col items-center justify-center leading-none relative ${
-                    info.isHbUpdateDate ? 'ring-2 ring-rose-500 ring-offset-1 dark:ring-offset-slate-900 shadow-md' : ''
-                  }`}
+                  className={`${btnBase} bg-red-600 hover:bg-red-700 active:bg-red-800 text-white shadow-2xs`}
                   title={`${info.title} — Klik tombol untuk ubah status`}
                 >
                   <HbUpdateBadge info={info} patientHb={effectiveHb} />
-                  <span className="text-[10px] font-black leading-tight flex items-center justify-center gap-0.5 text-white">
-                    ✕ Ditunda
-                  </span>
-                  <span className="text-[7px] leading-tight text-red-100 font-bold mt-0.5">
-                    Ke Hari Ke-2
-                  </span>
+                  <span className="text-[10px] font-bold tracking-tight">Tunda</span>
+                  <span className="text-[7.5px] font-medium text-red-100">→ Alih</span>
                 </button>
               </td>
             );
@@ -718,24 +694,26 @@ export const PatientTable: React.FC<PatientTableProps> = ({
 
           if (info.cellCode === '2000') {
             return (
-              <td key={day.dateNumber} className={`text-center ${info.isCatchUp ? 'bg-amber-100/70 dark:bg-amber-950/40' : ''} ${cellWidthClass} ${info.isHbUpdateDate ? 'bg-rose-50/70 dark:bg-rose-950/40' : ''}`}>
+              <td key={day.dateNumber} className={cellTdBase}>
                 <button
                   type="button"
                   onClick={(e) => handleCellClick(patient, day.dateNumber, info, e)}
-                  className={`w-full h-8.5 sm:h-9 px-0.5 rounded-lg font-black transition cursor-pointer flex flex-col items-center justify-center leading-none shadow-2xs relative ${
-                    info.isHbUpdateDate ? 'ring-2 ring-rose-500 ring-offset-1 dark:ring-offset-slate-900 shadow-md' : ''
-                  } ${
+                  className={`${btnBase} shadow-2xs ${
                     info.isCatchUp
-                      ? 'bg-amber-200 hover:bg-amber-300 active:bg-amber-400 text-amber-950 border border-amber-500'
-                      : 'bg-sky-100 text-blue-900 border border-blue-300 hover:bg-sky-200 active:bg-sky-300 dark:bg-sky-950/70 dark:text-sky-200 dark:border-sky-700'
+                      ? 'bg-amber-100 hover:bg-amber-200 active:bg-amber-300 text-amber-950 border border-amber-400 dark:bg-amber-950/60 dark:text-amber-200 dark:border-amber-600'
+                      : 'bg-sky-50 text-sky-900 border border-sky-300 hover:bg-sky-100 active:bg-sky-200 dark:bg-sky-950/60 dark:text-sky-200 dark:border-sky-700'
                   }`}
                   title={`${info.title} — Klik tombol untuk ubah status`}
                 >
                   <HbUpdateBadge info={info} patientHb={effectiveHb} />
-                  <span className={`text-[10.5px] font-black leading-tight ${info.isCatchUp ? 'text-amber-950' : ''}`}>
-                    2000
-                  </span>
-                  <span className={`text-[7.5px] leading-tight font-bold mt-0.5 ${info.isCatchUp ? 'text-amber-800 dark:text-amber-300' : 'text-blue-700 dark:text-sky-300'}`}>
+                  <span className="text-[10px] font-bold font-mono tabular-nums">2000</span>
+                  <span
+                    className={`text-[7.5px] font-medium ${
+                      info.isCatchUp
+                        ? 'text-amber-800 dark:text-amber-300'
+                        : 'text-sky-700 dark:text-sky-300'
+                    }`}
+                  >
                     {info.isCatchUp ? 'Alih' : 'EPO'}
                   </span>
                 </button>
@@ -745,40 +723,32 @@ export const PatientTable: React.FC<PatientTableProps> = ({
 
           if (info.cellCode === 'Hold') {
             return (
-              <td key={day.dateNumber} className={`text-center ${cellWidthClass} ${info.isHbUpdateDate ? 'bg-rose-50/70 dark:bg-rose-950/40' : ''}`}>
+              <td key={day.dateNumber} className={cellTdBase}>
                 <button
                   type="button"
                   onClick={(e) => handleCellClick(patient, day.dateNumber, info, e)}
-                  className={`w-full h-8.5 sm:h-9 px-0.5 rounded-lg text-purple-900 bg-purple-100 border border-purple-300 hover:bg-purple-200 active:bg-purple-300 font-bold shadow-2xs transition cursor-pointer flex flex-col items-center justify-center leading-none relative ${
-                    info.isHbUpdateDate ? 'ring-2 ring-rose-500 ring-offset-1 dark:ring-offset-slate-900 shadow-md' : ''
-                  }`}
+                  className={`${btnBase} text-purple-900 bg-purple-50 border border-purple-300 hover:bg-purple-100 active:bg-purple-200 dark:bg-purple-950/50 dark:text-purple-200 dark:border-purple-700 shadow-2xs`}
                   title={`${info.title} — Klik untuk ubah tindakan / status`}
                 >
                   <HbUpdateBadge info={info} patientHb={effectiveHb} />
-                  <span className="text-[10px] font-bold">Hold</span>
-                  <span className="text-[7.5px] text-purple-700 font-medium mt-0.5">Tunda</span>
+                  <span className="text-[10px] font-bold tracking-tight">Hold</span>
+                  <span className="text-[7.5px] font-medium text-purple-700 dark:text-purple-300">Tunda</span>
                 </button>
               </td>
             );
           }
 
           return (
-            <td key={day.dateNumber} className={`text-center ${cellWidthClass} ${info.isHbUpdateDate ? 'bg-rose-50/70 dark:bg-rose-950/40' : ''}`}>
+            <td key={day.dateNumber} className={cellTdBase}>
               <button
                 type="button"
                 onClick={(e) => handleCellClick(patient, day.dateNumber, info, e)}
-                className={`w-full h-8.5 sm:h-9 px-0.5 rounded-lg font-semibold bg-[#d9ead3] border border-emerald-300 hover:bg-[#cbe2c4] active:bg-[#bddbb5] text-emerald-950 transition cursor-pointer flex flex-col items-center justify-center leading-none shadow-2xs dark:bg-emerald-950/60 dark:text-emerald-200 dark:border-emerald-800 relative ${
-                  info.isHbUpdateDate ? 'ring-2 ring-rose-500 ring-offset-1 dark:ring-offset-slate-900 shadow-md' : ''
-                }`}
+                className={`${btnBase} bg-emerald-50/90 border border-emerald-200/90 hover:bg-emerald-100 active:bg-emerald-200/70 text-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200 dark:border-emerald-800/80`}
                 title={`${info.title} — Klik untuk ubah tindakan / status`}
               >
                 <HbUpdateBadge info={info} patientHb={effectiveHb} />
-                <span className="text-[10px] font-bold leading-tight">
-                  HD
-                </span>
-                <span className="text-[7.5px] leading-tight text-emerald-800 dark:text-emerald-400 mt-0.5">
-                  Rutin
-                </span>
+                <span className="text-[10px] font-bold tracking-tight">HD</span>
+                <span className="text-[7.5px] font-medium text-emerald-700 dark:text-emerald-400">Rutin</span>
               </button>
             </td>
           );
@@ -790,12 +760,45 @@ export const PatientTable: React.FC<PatientTableProps> = ({
         </td>
 
         {/* Realisasi EPO */}
-        <td className="py-1 px-1.5 text-center font-bold text-emerald-700 w-[55px] min-w-[55px] text-[10px]">
-          {patientEpoGiven}
+        <td
+          className={`py-1 px-1.5 text-center font-bold w-[55px] min-w-[55px] text-[10px] ${
+            patientEpoGiven > reco.totalEpoVials
+              ? 'text-indigo-700 dark:text-indigo-300'
+              : 'text-emerald-700'
+          }`}
+          title={
+            patientEpoGiven > reco.totalEpoVials
+              ? `${patientEpoGiven} vial telah diberikan (${
+                  reco.totalEpoVials === 0
+                    ? 'sebelum Update Hb mengubah protokol menjadi non-EPO'
+                    : `${patientEpoGiven - reco.totalEpoVials} vial di luar target terbaru`
+                })`
+              : undefined
+          }
+        >
+          <div className="flex flex-col items-center leading-tight">
+            <span>{patientEpoGiven}</span>
+            {reco.totalEpoVials === 0 && patientEpoGiven > 0 && (
+              <span className="text-[7px] font-bold text-indigo-600 dark:text-indigo-400">
+                Pra-Hb
+              </span>
+            )}
+          </div>
         </td>
 
         {/* Rasio */}
-        <td className="py-1 px-1.5 text-center font-mono text-[9px] w-[55px] min-w-[55px]">
+        <td
+          className={`py-1 px-1.5 text-center font-mono text-[9px] w-[55px] min-w-[55px] ${
+            patientEpoGiven > reco.totalEpoVials
+              ? 'text-indigo-700 dark:text-indigo-300 font-bold'
+              : ''
+          }`}
+          title={
+            patientEpoGiven > reco.totalEpoVials
+              ? `${patientEpoGiven} vial diberikan sebelum Update Hb mengubah target menjadi ${reco.totalEpoVials}`
+              : undefined
+          }
+        >
           {patientEpoGiven}:{reco.totalEpoVials}
         </td>
 
@@ -949,12 +952,14 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                       <span className="px-1.5 py-0.5 rounded bg-rose-700 text-white font-bold">Cek = Cek HB</span>
                       <span className="px-1.5 py-0.5 rounded bg-rose-800 text-white font-bold">PRC 2 = 2 Bag</span>
                       <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white font-bold">PRC 1 = 1 Bag</span>
-                      <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-800 font-bold border border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800">2000 = EPO</span>
-                      <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white font-bold">✅ = Diberikan</span>
-                      <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white font-bold">✕ = Ditunda</span>
-                      <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white font-bold">→Tgl = Tukar</span>
-                      <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white font-bold">🩸 Update Hb</span>
-                      <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-900 font-bold border border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800">HD = Rutin</span>
+                      <span className="px-1.5 py-0.5 rounded bg-sky-50 text-sky-900 font-bold border border-sky-300 dark:bg-sky-950/60 dark:text-sky-200 dark:border-sky-700">2000 = EPO</span>
+                      <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-950 font-bold border border-amber-400">2000 Alih = Pengalihan</span>
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white font-bold">✓ 2000 = Diberikan</span>
+                      <span className="px-1.5 py-0.5 rounded bg-indigo-700 text-white font-bold">✓ Alih = Tundaan Diberikan</span>
+                      <span className="px-1.5 py-0.5 rounded bg-red-600 text-white font-bold">Tunda = → Alih</span>
+                      <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white font-bold">→ Tgl = Tukar</span>
+                      <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white font-bold">Hb = Update Hb</span>
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-900 font-bold border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800">HD = Rutin</span>
                     </div>
                   </div>
                 </div>
@@ -1258,7 +1263,7 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                   return (
                     <th
                       key={day.dateNumber}
-                      className={`py-2 px-0.5 text-center transition w-[48px] min-w-[48px] max-w-[54px] ${
+                      className={`py-2 px-0.5 text-center transition w-[54px] min-w-[54px] max-w-[58px] ${
                         isDialysisDay ? 'bg-rose-800/95 text-amber-200 font-extrabold shadow-inner' : 'bg-rose-950/70 opacity-90'
                       } ${isToday ? 'bg-rose-700 ring-2 ring-amber-400 font-black' : ''}`}
                       title={`${DAY_NAMES_FULL[day.dayOfWeek]}, ${day.dateString}${isDialysisDay ? ' (Jadwal HD Aktif)' : ''}`}
@@ -1400,7 +1405,7 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                 {displayedDays.map((day) => {
                   const cnt = dailyPagi[day.dateNumber - 1];
                   return (
-                    <td key={day.dateNumber} className="w-[48px] min-w-[48px] max-w-[54px] py-1 px-0 text-center font-bold text-xs">
+                    <td key={day.dateNumber} className="w-[54px] min-w-[54px] max-w-[58px] py-1 px-0 text-center font-bold text-xs">
                       {cnt > 0 ? cnt : '-'}
                     </td>
                   );
@@ -1418,7 +1423,7 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                 {displayedDays.map((day) => {
                   const cnt = dailySiang[day.dateNumber - 1];
                   return (
-                    <td key={day.dateNumber} className="w-[48px] min-w-[48px] max-w-[54px] py-1 px-0 text-center font-bold text-xs">
+                    <td key={day.dateNumber} className="w-[54px] min-w-[54px] max-w-[58px] py-1 px-0 text-center font-bold text-xs">
                       {cnt > 0 ? cnt : '-'}
                     </td>
                   );
@@ -1436,7 +1441,7 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                 {displayedDays.map((day) => {
                   const cnt = dailyPrc[day.dateNumber - 1];
                   return (
-                    <td key={day.dateNumber} className="w-[48px] min-w-[48px] max-w-[54px] py-1 px-0 text-center font-extrabold text-rose-700 dark:text-rose-400 text-xs">
+                    <td key={day.dateNumber} className="w-[54px] min-w-[54px] max-w-[58px] py-1 px-0 text-center font-extrabold text-rose-700 dark:text-rose-400 text-xs">
                       {cnt > 0 ? cnt : '-'}
                     </td>
                   );
@@ -1454,7 +1459,7 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                 {displayedDays.map((day) => {
                   const cnt = dailyCekHb[day.dateNumber - 1];
                   return (
-                    <td key={day.dateNumber} className="w-[48px] min-w-[48px] max-w-[54px] py-1 px-0 text-center font-black text-amber-800 dark:text-amber-300 text-xs">
+                    <td key={day.dateNumber} className="w-[54px] min-w-[54px] max-w-[58px] py-1 px-0 text-center font-black text-amber-800 dark:text-amber-300 text-xs">
                       {cnt > 0 ? cnt : '-'}
                     </td>
                   );
@@ -1472,7 +1477,7 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                 {displayedDays.map((day) => {
                   const cnt = dailyEpoTerjadwal[day.dateNumber - 1];
                   return (
-                    <td key={day.dateNumber} className="w-[48px] min-w-[48px] max-w-[54px] py-1 px-0 text-center font-extrabold text-rose-700 dark:text-rose-300 text-xs">
+                    <td key={day.dateNumber} className="w-[54px] min-w-[54px] max-w-[58px] py-1 px-0 text-center font-extrabold text-rose-700 dark:text-rose-300 text-xs">
                       {cnt > 0 ? cnt : '-'}
                     </td>
                   );
@@ -1490,7 +1495,7 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                 {displayedDays.map((day) => {
                   const cnt = dailyEpoKeluar[day.dateNumber - 1];
                   return (
-                    <td key={day.dateNumber} className="w-[48px] min-w-[48px] max-w-[54px] py-1 px-0 text-center font-extrabold text-emerald-700 dark:text-emerald-300 text-xs">
+                    <td key={day.dateNumber} className="w-[54px] min-w-[54px] max-w-[58px] py-1 px-0 text-center font-extrabold text-emerald-700 dark:text-emerald-300 text-xs">
                       {cnt > 0 ? cnt : '-'}
                     </td>
                   );
@@ -1508,7 +1513,7 @@ export const PatientTable: React.FC<PatientTableProps> = ({
                 {displayedDays.map((day) => {
                   const cnt = dailyTotal[day.dateNumber - 1];
                   return (
-                    <td key={day.dateNumber} className="w-[48px] min-w-[48px] max-w-[54px] py-1 px-0 text-center font-bold text-xs">
+                    <td key={day.dateNumber} className="w-[54px] min-w-[54px] max-w-[58px] py-1 px-0 text-center font-bold text-xs">
                       {cnt > 0 ? cnt : '-'}
                     </td>
                   );

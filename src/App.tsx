@@ -1049,6 +1049,11 @@ export default function App() {
         if (customCellText !== undefined) {
           const nowStr = new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
           const isGiven = customCellText === '✅' || newStatus === 'Diberikan';
+          const parsedFromNote = notes?.match(/pengalihan\s+dari\s+(?:penundaan\s+)?tgl\s+(\d+)/i)?.[1];
+          const explicitFromDate =
+            currentRecords[dateNumber]?.postponedFromDate ||
+            (parsedFromNote ? parseInt(parsedFromNote, 10) : undefined);
+
           currentRecords[dateNumber] = {
             ...(currentRecords[dateNumber] || {}),
             status: isGiven ? 'Diberikan' : newStatus,
@@ -1056,8 +1061,20 @@ export default function App() {
             doseIU: doseIU !== undefined ? doseIU : (customCellText === '4000' ? 4000 : 2000),
             administeredAt: isGiven ? nowStr : undefined,
             administeredBy: isGiven ? (nurseName || 'Ns. Maya') : undefined,
+            ...(newStatus === 'Tunda' && targetNextDate ? { postponedToDate: targetNextDate } : {}),
+            ...(isGiven && explicitFromDate ? { postponedFromDate: explicitFromDate } : {}),
             notes: notes || undefined,
           };
+
+          if (newStatus === 'Tunda' && targetNextDate) {
+            currentRecords[targetNextDate] = {
+              ...(currentRecords[targetNextDate] || {}),
+              status: currentRecords[targetNextDate]?.status || 'Belum',
+              postponedFromDate: dateNumber,
+              notes: currentRecords[targetNextDate]?.notes || `Jadwal Pengganti dari penundaan tgl ${dateNumber}`,
+            };
+          }
+
           setToastNotification({
             type: 'success',
             message: `Isi sel tgl ${dateNumber} diubah menjadi "${customCellText}". Seluruh terapi sebelumnya tetap tersimpan utuh!`,
@@ -1369,12 +1386,21 @@ export default function App() {
         const monthInfo = getMonthDaysInfo(selectedMonth);
         const sessions = getPatientMonthHDSessions(patient, monthInfo);
 
-        // 2. Cek apakah di bulan ini sudah ada sesi yang pernah berstatus 'Diberikan' (✅)
+        // 2. Cek dosis EPO yang sudah pernah berstatus 'Diberikan' (✅) sebelum tanggal update
         const alreadyGivenDoses = Object.entries(currentDailyRecords).filter(([dStr, r]) => {
           const dNum = parseInt(dStr, 10);
           return r.status === 'Diberikan' && (!dateNumber || dNum < dateNumber);
         });
-        const hasGivenBefore = alreadyGivenDoses.length > 0;
+        const givenVialsBefore = alreadyGivenDoses.reduce(
+          (sum, [, r]) => sum + (r.doseIU === 4000 ? 2 : 1),
+          0
+        );
+        const totalGivenVialsInMonth = Object.values(currentDailyRecords).reduce(
+          (sum, r) => sum + (r.status === 'Diberikan' ? (r.doseIU === 4000 ? 2 : 1) : 0),
+          0
+        );
+        const hasGivenBefore = givenVialsBefore > 0;
+        const maxEpo4xQuota = patient.hdFrequency === '1 kali / 2 minggu' ? 2 : 4;
 
         // 3. Tentukan isi sel pada tanggal spesifik yang diupdate (dateNumber)
         let cellText = '2000';
@@ -1404,9 +1430,15 @@ export default function App() {
             dateNote = notes || `Update Hb ${validHb} g/dL (Protokol 4: Terjadwal EPO 1x 2000 IU Maintenance)`;
           }
         } else if (reco.category === 'EPO_4X_2000') {
-          cellText = '2000';
-          dose = 2000;
-          dateNote = notes || `Update Hb ${validHb} g/dL (Protokol 3: Terjadwal EPO 2000 IU Dosis Penuh)`;
+          if (totalGivenVialsInMonth >= maxEpo4xQuota) {
+            cellText = 'HD';
+            dose = 0;
+            dateNote = notes || `Update Hb ${validHb} g/dL (Target ${maxEpo4xQuota}x 2000 IU bulan ini telah terpenuhi)`;
+          } else {
+            cellText = '2000';
+            dose = 2000;
+            dateNote = notes || `Update Hb ${validHb} g/dL (Protokol 3: Terjadwal EPO 2000 IU Dosis Penuh)`;
+          }
         } else if (reco.category === 'MENUNGGU_HASIL_LAB') {
           cellText = 'Cek';
           dose = 0;
@@ -1426,9 +1458,12 @@ export default function App() {
           };
 
           // 4. TERAPI SELANJUTNYA: Sesuaikan seluruh sesi HD setelah tanggal tersebut (d > dateNumber)
-          // mengikuti protokol klinis dari nilai Hb yang baru saja diinputkan!
+          // mengikuti protokol klinis dari nilai Hb yang baru saja diinputkan & batas kuota bulanan!
           const futureHDSessions = sessions.filter((s) => s.dateNumber > dateNumber);
           let epoAllocatedForMaintenance = (cellText === '2000') || hasGivenBefore;
+          let epo4xAllocatedCount =
+            totalGivenVialsInMonth +
+            (existingAtDate?.status !== 'Diberikan' && cellText === '2000' ? 1 : 0);
 
           futureHDSessions.forEach((fut) => {
             const d = fut.dateNumber;
@@ -1495,34 +1530,42 @@ export default function App() {
                 };
               }
             } else if (reco.category === 'EPO_4X_2000') {
-              // Dosis Penuh: 4x 2000 IU
-              if (patient.hdFrequency === '1 kali / 2 minggu') {
-                currentDailyRecords[d] = {
-                  ...(existingFut || {}),
-                  status: 'Belum',
-                  customCellText: '2000',
-                  doseIU: 2000,
-                  notes: `Terjadwal EPO 2000 IU (HD 1x/2 Minggu)`,
-                  ...(resTo ? { rescheduledToDate: resTo } : {}),
-                  ...(resFrom ? { rescheduledFromDate: resFrom } : {}),
-                };
-              } else if (patient.hdFrequency === '1 kali dalam satu minggu') {
-                currentDailyRecords[d] = {
-                  ...(existingFut || {}),
-                  status: 'Belum',
-                  customCellText: '2000',
-                  doseIU: 2000,
-                  notes: `Terjadwal EPO 2000 IU (HD 1x/Minggu)`,
-                  ...(resTo ? { rescheduledToDate: resTo } : {}),
-                  ...(resFrom ? { rescheduledFromDate: resFrom } : {}),
-                };
+              // Dosis Penuh: dibatasi maksimal maxEpo4xQuota (4x/bulan atau 2x/bulan untuk 1x/2 minggu)
+              const canSchedule = epo4xAllocatedCount < maxEpo4xQuota;
+              if (patient.hdFrequency === '1 kali / 2 minggu' || patient.hdFrequency === '1 kali dalam satu minggu') {
+                if (canSchedule) {
+                  epo4xAllocatedCount++;
+                  currentDailyRecords[d] = {
+                    ...(existingFut || {}),
+                    status: 'Belum',
+                    customCellText: '2000',
+                    doseIU: 2000,
+                    notes:
+                      patient.hdFrequency === '1 kali / 2 minggu'
+                        ? `Terjadwal EPO 2000 IU (HD 1x/2 Minggu)`
+                        : `Terjadwal EPO 2000 IU (HD 1x/Minggu)`,
+                    ...(resTo ? { rescheduledToDate: resTo } : {}),
+                    ...(resFrom ? { rescheduledFromDate: resFrom } : {}),
+                  };
+                } else {
+                  currentDailyRecords[d] = {
+                    ...(existingFut || {}),
+                    status: 'Belum',
+                    customCellText: 'HD',
+                    doseIU: 0,
+                    notes: `Sesi Rutin HD (Kuota ${maxEpo4xQuota}x 2000 IU bulan ini telah terpenuhi/terjadwal)`,
+                    ...(resTo ? { rescheduledToDate: resTo } : {}),
+                    ...(resFrom ? { rescheduledFromDate: resFrom } : {}),
+                  };
+                }
               } else {
-                // Pasien HD 2x/minggu: Hari Awal (Senin/Selasa/Rabu) = 2000 IU, Hari Kedua (Kamis/Jumat/Sabtu) = HD Rutin
+                // Pasien HD 2x/minggu: Hari Awal (Senin/Selasa/Rabu) = 2000 IU selama kuota < 4, sisanya HD Rutin
                 const dayObj = monthInfo.days.find((day) => day.dateNumber === d);
                 const dayOfWeek = dayObj ? dayObj.dayOfWeek : 1;
                 const isPrimary = isPrimaryHDDay(dayOfWeek, patient.scheduleDay, patient.singleDay, patient.hdFrequency);
 
-                if (isPrimary) {
+                if (isPrimary && canSchedule) {
+                  epo4xAllocatedCount++;
                   currentDailyRecords[d] = {
                     ...(existingFut || {}),
                     status: 'Belum',
@@ -1538,7 +1581,9 @@ export default function App() {
                     status: 'Belum',
                     customCellText: 'HD',
                     doseIU: 0,
-                    notes: `Sesi Rutin HD`,
+                    notes: isPrimary
+                      ? `Sesi Rutin HD (Kuota ${maxEpo4xQuota}x 2000 IU bulan ini telah terpenuhi/terjadwal)`
+                      : `Sesi Rutin HD`,
                     ...(resTo ? { rescheduledToDate: resTo } : {}),
                     ...(resFrom ? { rescheduledFromDate: resFrom } : {}),
                   };
