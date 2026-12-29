@@ -639,6 +639,31 @@ export function getScheduledDateForEpo1x(
   };
 }
 
+/**
+ * Menentukan maksimal 4 tanggal slot terjadwal default untuk Terapi EPO 4x 2000 IU (HB 7.0 - 8.9 g/dL):
+ * - Pasien HD 1x/minggu: 4 sesi HD pertama dalam bulan berjalan (sessionIndex 1 s/d 4).
+ * - Pasien HD 2x/minggu: Pertemuan HD kedua (sessions[1]) + 3 sesi Hari Awal (Senin/Selasa/Rabu) berikutnya.
+ */
+function getEpo4xScheduledDates(
+  patient: PatientRecord,
+  sessions: { dateNumber: number; dayOfWeek: number; sessionIndex: number }[]
+): number[] {
+  const MAX_DOSES = 4;
+  if (patient.hdFrequency === '1 kali dalam satu minggu') {
+    return sessions.slice(0, MAX_DOSES).map((s) => s.dateNumber);
+  }
+  const slotDates: number[] = [];
+  if (sessions[1]) {
+    slotDates.push(sessions[1].dateNumber);
+  }
+  for (let i = 2; i < sessions.length && slotDates.length < MAX_DOSES; i++) {
+    if (isPrimaryHDDay(sessions[i].dayOfWeek, patient.scheduleDay)) {
+      slotDates.push(sessions[i].dateNumber);
+    }
+  }
+  return slotDates;
+}
+
 export interface DateDoseInfo {
   isHD: boolean;
   isHbCheck: boolean;
@@ -1100,6 +1125,24 @@ function getRawDateDoseDisplayInfo(
         };
       }
       if (patient.hdFrequency === '1 kali dalam satu minggu') {
+        const givenCount = Object.values(patient.dailyRecords || {}).filter((r) => r.status === 'Diberikan').length;
+        if (givenCount >= 4) {
+          return {
+            isHD: true,
+            isHbCheck: true,
+            isPrimary: false,
+            pairedDate: nextHDDate,
+            cellCode: 'HD',
+            title: 'HD = Sesi Rutin (Target 4x EPO bulan ini telah tercapai)',
+            isCatchUp: false,
+            canTakeAction: true,
+            labCheckInfo: patient.labSchedule ? {
+              testType: patient.labSchedule.testType,
+              status: 'Selesai',
+              notes: patient.labSchedule.notes,
+            } : undefined,
+          };
+        }
         return {
           isHD: true,
           isHbCheck: true,
@@ -1253,11 +1296,11 @@ function getRawDateDoseDisplayInfo(
 
   // 6. KATEGORI TERAPI EPO 4x 2000 IU (DOSIS PENUH)
   // Sesuai Protokol Klinis Hemodialisa:
-  // - Pertemuan HD Pertama: Sesi Cek Lab Hb Awal Bulan
-  // - Pertemuan HD Kedua: Otomatis dijadwalkan Pemberian EPO Minggu 1 (Dosis 1)
-  // - Pertemuan HD Minggu 2, 3, 4: Dijadwalkan 1x per minggu
-  if (sessionIndex === 2) {
-    if (patient.hdFrequency === '1 kali / 2 minggu') {
+  // - Pasien 1x/2 minggu: kuota tepat 2x 2000 IU per bulan
+  // - Pasien 1x/minggu: kuota tepat 4x 2000 IU per bulan (4 sesi pertama)
+  // - Pasien 2x/minggu: kuota tepat 4x 2000 IU per bulan (pertemuan HD ke-2 + 3 sesi Hari Awal berikutnya)
+  if (patient.hdFrequency === '1 kali / 2 minggu') {
+    if (sessionIndex === 2) {
       return {
         isHD: true,
         isHbCheck: false,
@@ -1271,22 +1314,6 @@ function getRawDateDoseDisplayInfo(
         postponedToDate: nextHDDate || undefined,
       };
     }
-    return {
-      isHD: true,
-      isHbCheck: false,
-      isPrimary: true,
-      pairedDate: nextHDDate,
-      cellCode: '2000',
-      title: `2000 = Terjadwal EPO Minggu 1 (Pertemuan HD Kedua)`,
-      isCatchUp: false,
-      canTakeAction: true,
-      currentStatus: 'Belum',
-      postponedToDate: nextHDDate || undefined,
-    };
-  }
-
-  // Untuk pasien 1x/2 minggu (Biweekly) pada sesi ke-3 jika ada (misal di bulan dengan 31 hari tgl 1, 15, 29)
-  if (patient.hdFrequency === '1 kali / 2 minggu') {
     const givenCount = Object.values(patient.dailyRecords || {}).filter((r) => r.status === 'Diberikan').length;
     if (givenCount < 2) {
       return {
@@ -1314,15 +1341,42 @@ function getRawDateDoseDisplayInfo(
     };
   }
 
-  // Untuk pasien 1x dalam satu minggu
-  if (patient.hdFrequency === '1 kali dalam satu minggu') {
+  const epo4xRecords = patient.dailyRecords || {};
+  const epo4xGivenCount = Object.values(epo4xRecords).filter((r) => r.status === 'Diberikan').length;
+  if (epo4xGivenCount >= 4) {
+    return {
+      isHD: true,
+      isHbCheck: false,
+      isPrimary: false,
+      pairedDate: nextHDDate,
+      cellCode: 'HD',
+      title: 'HD = Sesi Rutin (Target 4x EPO bulan ini telah tercapai)',
+      isCatchUp: false,
+      canTakeAction: true,
+    };
+  }
+
+  const allSlotDates = getEpo4xScheduledDates(patient, sessions);
+  const unrecordedSlots = allSlotDates.filter((d) => {
+    const rec = epo4xRecords[d];
+    return !rec || (rec.status !== 'Diberikan' && rec.status !== 'Tunda' && rec.status !== 'Batal');
+  });
+  const remainingQuota = Math.max(0, 4 - epo4xGivenCount);
+  const activeSlotDates = unrecordedSlots.slice(0, remainingQuota);
+  const slotIndex = allSlotDates.indexOf(dateNumber);
+
+  if (slotIndex !== -1 && activeSlotDates.includes(dateNumber)) {
+    const doseLabel =
+      patient.hdFrequency !== '1 kali dalam satu minggu' && sessionIndex === 2
+        ? '2000 = Terjadwal EPO Minggu 1 (Pertemuan HD Kedua)'
+        : `2000 = Terjadwal EPO Minggu ${slotIndex + 1}`;
     return {
       isHD: true,
       isHbCheck: false,
       isPrimary: true,
       pairedDate: nextHDDate,
       cellCode: '2000',
-      title: `2000 = Terjadwal EPO Minggu ${sessionIndex}`,
+      title: doseLabel,
       isCatchUp: false,
       canTakeAction: true,
       currentStatus: 'Belum',
@@ -1330,33 +1384,19 @@ function getRawDateDoseDisplayInfo(
     };
   }
 
-  // Untuk pasien 2x dalam satu minggu (Senin-Kamis, Selasa-Jumat, Rabu-Sabtu) pada minggu ke-2, 3, 4:
-  // Satu sesi per minggu terjadwal EPO 2000 IU (sesi Hari Awal), dan sesi lainnya sesi rutin HD
-  const isPrimaryDay = isPrimaryHDDay(dayInfo.dayOfWeek, patient.scheduleDay);
-  if (isPrimaryDay) {
-    const weekNum = getHDSessionWeek(dateNumber, monthInfo.daysInMonth, patient.scheduleDay, undefined, patient.singleDay, patient.hdFrequency, targetMonth);
-    return {
-      isHD: true,
-      isHbCheck: false,
-      isPrimary: true,
-      pairedDate: nextHDDate,
-      cellCode: '2000',
-      title: `2000 = Terjadwal EPO Minggu ${weekNum}`,
-      isCatchUp: false,
-      canTakeAction: true,
-      currentStatus: 'Belum',
-      postponedToDate: nextHDDate || undefined,
-    };
-  }
+  const isEligiblePrimaryDay =
+    patient.hdFrequency === '1 kali dalam satu minggu' ||
+    isPrimaryHDDay(dayInfo.dayOfWeek, patient.scheduleDay);
 
-  // Sesi kedua dalam minggu yang sama merupakan sesi rutin HD
   return {
     isHD: true,
     isHbCheck: false,
     isPrimary: false,
     pairedDate: nextHDDate,
     cellCode: 'HD',
-    title: 'HD = Sesi Rutin',
+    title: isEligiblePrimaryDay
+      ? 'HD = Sesi Rutin (Kuota 4x 2000 IU bulan ini telah terjadwal)'
+      : 'HD = Sesi Rutin',
     isCatchUp: false,
     canTakeAction: true,
   };
