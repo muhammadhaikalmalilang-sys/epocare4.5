@@ -19,7 +19,14 @@ import { WorkflowGuideModal } from './components/WorkflowGuideModal';
 import { EpoSchedulePrintModal } from './components/EpoSchedulePrintModal';
 import { AnnualHbModal } from './components/AnnualHbModal';
 import { PatientRecord, DoseStatus, HDDaySchedule, LabSchedule, LabScheduleScope, isSelectiveHbCandidate } from './types/dialysis';
-import { calculateClinicalRecommendation, generateDefaultWeeks, isDemoPatient, sortPatientsAlphabetically } from './services/clinicalRules';
+import {
+  calculateClinicalRecommendation,
+  generateDefaultWeeks,
+  isDemoPatient,
+  sortPatientsAlphabetically,
+  DEFAULT_NURSE_NAME,
+  isNonEpoCellText,
+} from './services/clinicalRules';
 import { 
   getPairedHDDate,
   getDateDoseDisplayInfo,
@@ -1058,9 +1065,16 @@ export default function App() {
             ...(currentRecords[dateNumber] || {}),
             status: isGiven ? 'Diberikan' : newStatus,
             customCellText: customCellText || undefined,
-            doseIU: doseIU !== undefined ? doseIU : (customCellText === '4000' ? 4000 : 2000),
+            doseIU:
+              doseIU !== undefined
+                ? doseIU
+                : isNonEpoCellText(customCellText)
+                ? 0
+                : customCellText === '4000'
+                ? 4000
+                : 2000,
             administeredAt: isGiven ? nowStr : undefined,
-            administeredBy: isGiven ? (nurseName || 'Ns. Maya') : undefined,
+            administeredBy: isGiven ? (nurseName || DEFAULT_NURSE_NAME) : undefined,
             ...(newStatus === 'Tunda' && targetNextDate ? { postponedToDate: targetNextDate } : {}),
             ...(isGiven && explicitFromDate ? { postponedFromDate: explicitFromDate } : {}),
             notes: notes || undefined,
@@ -1118,7 +1132,7 @@ export default function App() {
             ...(currentRecords[dateNumber] || {}),
             status: 'Diberikan',
             administeredAt: nowStr,
-            administeredBy: nurseName || 'Ns. Maya',
+            administeredBy: nurseName || DEFAULT_NURSE_NAME,
             notes: notes || undefined,
           };
           setToastNotification({
@@ -1501,7 +1515,7 @@ export default function App() {
                 status: 'Belum',
                 customCellText: 'Hold',
                 doseIU: 0,
-                notes: `Protokol 5: Tanpa Terapi EPO (Hb ${validHb} g/dL > 12.00 mg/dl)`,
+                notes: `Protokol 5: Tanpa Terapi EPO (Hb ${validHb} g/dL > 12.00 g/dL)`,
                 ...(resTo ? { rescheduledToDate: resTo } : {}),
                 ...(resFrom ? { rescheduledFromDate: resFrom } : {}),
               };
@@ -2292,6 +2306,7 @@ export default function App() {
         onClose={() => setIsPrintModalOpen(false)}
         patients={patients}
         selectedMonth={selectedMonth}
+        activeMonthMode={monthScheduleModes[selectedMonth]}
         onSwitchToEpoSchedule={() => {
           setIsPrintModalOpen(false);
           setIsEpoSchedulePrintModalOpen(true);

@@ -1,12 +1,18 @@
 import React, { useRef } from 'react';
 import { X, Printer, Download, FileText, CheckCircle2, Droplet, Syringe, Sparkles } from 'lucide-react';
-import { PatientRecord, isSelectiveHbCandidate } from '../types/dialysis';
+import { PatientRecord, LabScheduleScope, isSelectiveHbCandidate } from '../types/dialysis';
+import {
+  getEffectivePatientHb,
+  getEffectivePatientRecommendation,
+  isStoppedPatient,
+} from '../services/clinicalRules';
 
 interface PrintReportModalProps {
   isOpen: boolean;
   onClose: () => void;
   patients: PatientRecord[];
   selectedMonth: string;
+  activeMonthMode?: LabScheduleScope;
   onSwitchToEpoSchedule?: () => void;
 }
 
@@ -23,7 +29,8 @@ const isRemovedNote = (note?: string): boolean => {
     lower.includes('rutin epo 4x sebulan, periksa saturasi transferin') ||
     lower.includes('target hb tercapai stabil, maintenance 1 ampul di m1') ||
     lower.includes('hb di atas target 12 g/dl, tunda injeksi epo bulan ini') ||
-    lower.includes('hb diatas 12.00 mg/dl')
+    lower.includes('hb diatas 12.00 mg/dl') ||
+    lower.includes('hb diatas 12.00 g/dl')
   );
 };
 
@@ -32,6 +39,7 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
   onClose,
   patients,
   selectedMonth,
+  activeMonthMode,
   onSwitchToEpoSchedule,
 }) => {
   if (!isOpen) return null;
@@ -41,36 +49,30 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
   const dateObj = new Date(parseInt(yearStr, 10), parseInt(monthStr, 10) - 1, 1);
   const formattedMonth = dateObj.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
 
-  // Helper pengelompokan protokol klinis presisi
-  const getPatientCategory = (p: PatientRecord) => {
-    if (typeof p.hbValue !== 'number' || isNaN(p.hbValue) || p.hbValue <= 0) {
-      return 'MENUNGGU_HASIL_LAB';
-    }
-    if (p.hbValue < 5.95) return 'TRANSFUSI_2_RAWAT_INAP';
-    if (p.hbValue < 6.95) return 'TRANSFUSI_1_KANTONG';
-    if (p.hbValue < 8.95) return 'EPO_4X_2000';
-    if (p.hbValue <= 12.00) return 'EPO_1X_2000';
-    return 'HOLD_EVALUASI';
-  };
+  const activePatients = patients.filter((p) => !isStoppedPatient(p));
+  const stoppedCount = patients.length - activePatients.length;
 
-  // Ringkasan per protokol klinis
-  const ranap2Bag = patients.filter((p) => getPatientCategory(p) === 'TRANSFUSI_2_RAWAT_INAP');
-  const transfusi1Bag = patients.filter((p) => getPatientCategory(p) === 'TRANSFUSI_1_KANTONG');
-  const epo4x = patients.filter((p) => getPatientCategory(p) === 'EPO_4X_2000');
-  const epo1x = patients.filter((p) => getPatientCategory(p) === 'EPO_1X_2000');
-  const hold = patients.filter((p) => getPatientCategory(p) === 'HOLD_EVALUASI');
-  const pendingLab = patients.filter((p) => getPatientCategory(p) === 'MENUNGGU_HASIL_LAB');
-  const selectiveHbPatients = patients.filter((p) => isSelectiveHbCandidate(p));
+  const getReco = (p: PatientRecord) =>
+    getEffectivePatientRecommendation(p, selectedMonth, activeMonthMode);
 
-  const totalPrBags = (ranap2Bag.length * 2) + transfusi1Bag.length;
-  const totalEpoVials = patients.reduce((sum, p) => sum + (p.recommendation.totalEpoVials || 0), 0);
+  // Ringkasan per protokol klinis (pasien aktif saja)
+  const ranap2Bag = activePatients.filter((p) => getReco(p).category === 'TRANSFUSI_2_RAWAT_INAP');
+  const transfusi1Bag = activePatients.filter((p) => getReco(p).category === 'TRANSFUSI_1_KANTONG');
+  const epo4x = activePatients.filter((p) => getReco(p).category === 'EPO_4X_2000');
+  const epo1x = activePatients.filter((p) => getReco(p).category === 'EPO_1X_2000');
+  const hold = activePatients.filter((p) => getReco(p).category === 'HOLD_EVALUASI');
+  const pendingLab = activePatients.filter((p) => getReco(p).category === 'MENUNGGU_HASIL_LAB');
+
+  const epo4xVials = epo4x.reduce((acc, p) => acc + (getReco(p).totalEpoVials || 0), 0);
+  const epo1xVials = epo1x.reduce((acc, p) => acc + (getReco(p).totalEpoVials || 0), 0);
+  const totalEpoVials = activePatients.reduce((sum, p) => sum + (getReco(p).totalEpoVials || 0), 0);
 
   // Susunan Rekapitulasi Berdasarkan Protokol Klinis Hemodialisa Berdasarkan Hb Awal Bulan
   const protocolGroups = [
     {
       id: 'proto-1',
       order: 1,
-      title: '1. Protokol Klinis HB kurang dari 5.9 mg/dl',
+      title: '1. Protokol Klinis HB kurang dari 5.9 g/dL',
       subtitle: 'Transfusi 2 Kantong PRC via Rawat Inap',
       headerClass: 'bg-rose-100 dark:bg-rose-950/70 text-rose-950 dark:text-rose-100 border-rose-300 dark:border-rose-800',
       badgeClass: 'bg-rose-200 dark:bg-rose-900 text-rose-950 dark:text-rose-100 border border-rose-400',
@@ -81,7 +83,7 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
     {
       id: 'proto-2',
       order: 2,
-      title: '2. Protokol Klinis HB 6.0 – 6.9 mg/dl',
+      title: '2. Protokol Klinis HB 6.0 – 6.9 g/dL',
       subtitle: 'Transfusi 1 Kantong PRC saat HD',
       headerClass: 'bg-amber-100 dark:bg-amber-950/70 text-amber-950 dark:text-amber-100 border-amber-300 dark:border-amber-800',
       badgeClass: 'bg-amber-200 dark:bg-amber-900 text-amber-950 dark:text-amber-100 border border-amber-400',
@@ -92,29 +94,29 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
     {
       id: 'proto-3',
       order: 3,
-      title: '3. Protokol Klinis HB 7.0 – 8.9 mg/dl',
+      title: '3. Protokol Klinis HB 7.0 – 8.9 g/dL',
       subtitle: 'Terapi EPO 4x 2000 IU / 2x 2000 IU (Dosis Penuh)',
       headerClass: 'bg-blue-100 dark:bg-blue-950/70 text-blue-950 dark:text-blue-100 border-blue-300 dark:border-blue-800',
       badgeClass: 'bg-blue-200 dark:bg-blue-900 text-blue-950 dark:text-blue-100 border border-blue-400',
       printClass: 'protocol-3',
       patients: epo4x,
-      summary: `${epo4x.length} Pasien (${epo4x.reduce((acc, p) => acc + (p.recommendation.totalEpoVials || 0), 0)} Ampul EPO)`,
+      summary: `${epo4x.length} Pasien (${epo4xVials} Ampul EPO)`,
     },
     {
       id: 'proto-4',
       order: 4,
-      title: '4. Protokol Klinis HB 9.0 – 12.0 mg/dl',
+      title: '4. Protokol Klinis HB 9.0 – 12.0 g/dL',
       subtitle: 'Terapi EPO 1x 2000 IU (Maintenance / Pemeliharaan)',
       headerClass: 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-950 dark:text-emerald-100 border-emerald-300 dark:border-emerald-800',
       badgeClass: 'bg-emerald-200 dark:bg-emerald-900 text-emerald-950 dark:text-emerald-100 border border-emerald-400',
       printClass: 'protocol-4',
       patients: epo1x,
-      summary: `${epo1x.length} Pasien (${epo1x.length} Ampul EPO)`,
+      summary: `${epo1x.length} Pasien (${epo1xVials} Ampul EPO)`,
     },
     {
       id: 'proto-5',
       order: 5,
-      title: '5. Protokol Klinis HB lebih dari 12.00 mg/dl',
+      title: '5. Protokol Klinis HB lebih dari 12.00 g/dL',
       subtitle: 'Tidak Mendapatkan Terapi EPO (Hold / Evaluasi Klinis DPJP)',
       headerClass: 'bg-purple-100 dark:bg-purple-950/70 text-purple-950 dark:text-purple-100 border-purple-300 dark:border-purple-800',
       badgeClass: 'bg-purple-200 dark:bg-purple-900 text-purple-950 dark:text-purple-100 border border-purple-400',
@@ -279,9 +281,11 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
           {/* Ringkasan Kebutuhan Farmasi & Bank Darah Berdasarkan Protokol Klinis */}
           <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 mb-3 p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-850 text-xs">
             <div>
-              <span className="text-[10px] text-slate-500">Total Pasien:</span>
-              <p className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white">{patients.length} Pasien</p>
-              <span className="text-[9px] text-slate-400">Total HD</span>
+              <span className="text-[10px] text-slate-500">Pasien Aktif:</span>
+              <p className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white">{activePatients.length} Pasien</p>
+              <span className="text-[9px] text-slate-400">
+                {stoppedCount > 0 ? `${stoppedCount} non-aktif dikecualikan` : 'Total HD'}
+              </span>
             </div>
             <div>
               <span className="text-[10px] text-rose-700 dark:text-rose-400 font-bold">1. Hb &lt; 5.9 (Ranap):</span>
@@ -296,12 +300,12 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
             <div>
               <span className="text-[10px] text-blue-700 dark:text-blue-400 font-bold">3. Hb 7.0–8.9 (EPO):</span>
               <p className="font-bold text-xs sm:text-sm text-blue-600 dark:text-blue-400">{epo4x.length} Pasien</p>
-              <span className="text-[9px] text-blue-500 font-semibold">{epo4x.reduce((acc, p) => acc + (p.recommendation.totalEpoVials || 0), 0)} Ampul EPO</span>
+              <span className="text-[9px] text-blue-500 font-semibold">{epo4xVials} Ampul EPO</span>
             </div>
             <div>
               <span className="text-[10px] text-emerald-700 dark:text-emerald-400 font-bold">4. Hb 9.0–12.0 (Maint):</span>
               <p className="font-bold text-xs sm:text-sm text-emerald-600 dark:text-emerald-400">{epo1x.length} Pasien</p>
-              <span className="text-[9px] text-emerald-500 font-semibold">{epo1x.length} Ampul EPO</span>
+              <span className="text-[9px] text-emerald-500 font-semibold">{epo1xVials} Ampul EPO</span>
             </div>
             <div>
               <span className="text-[10px] text-purple-700 dark:text-purple-400 font-bold">5. Hb &gt; 12.00 (Hold):</span>
@@ -383,10 +387,13 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
                               )}
                             </td>
                             <td className="border border-slate-300 dark:border-slate-700 p-1 text-center font-bold font-mono">
-                              {p.hbValue > 0 ? p.hbValue.toFixed(1) : '0.0'}
+                              {(() => {
+                                const effHb = getEffectivePatientHb(p, selectedMonth, activeMonthMode);
+                                return effHb > 0 ? effHb.toFixed(1) : '0.0';
+                              })()}
                             </td>
                             <td className="border border-slate-300 dark:border-slate-700 p-1">
-                              <span className="font-semibold">{p.recommendation.title}</span>
+                              <span className="font-semibold">{getReco(p).title}</span>
                             </td>
                             <td className="border border-slate-300 dark:border-slate-700 p-1 text-center">
                               {p.weeks?.week1?.status === 'Tidak Ada Jadwal' ? '-' : p.weeks?.week1?.status}
@@ -440,7 +447,7 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
         {/* Modal Bottom Footer (Pinned) */}
         <div className="px-3.5 py-2 bg-slate-50 dark:bg-slate-850 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between print:hidden shrink-0">
           <span className="text-[10px] text-slate-500">
-            Total {patients.length} Pasien • {totalEpoVials} ampul EPO
+            Total {activePatients.length} Pasien Aktif{stoppedCount > 0 ? ` (${stoppedCount} non-aktif dikecualikan)` : ''} • {totalEpoVials} ampul EPO
           </span>
           <div className="flex items-center gap-2">
             <button

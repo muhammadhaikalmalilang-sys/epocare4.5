@@ -1,7 +1,12 @@
 import * as XLSX from 'xlsx';
 import { PatientRecord, HDDaySchedule, LabScheduleScope } from '../types/dialysis';
 import { buildScheduleMatrixTable, buildYearlySummaryTable, buildNextMonthCalendarMatrix, buildDeceasedPatientsTable, getMonthDaysInfo, SCHEDULE_SHEETS } from './googleSheets';
-import { getEffectivePatientHb, getEffectivePatientRecommendation } from './clinicalRules';
+import {
+  getEffectivePatientHb,
+  getEffectivePatientRecommendation,
+  isStoppedPatient,
+  countPatientGivenEpoVials,
+} from './clinicalRules';
 
 export interface ExcelExportOptions {
   period: string; // e.g. "2026-09"
@@ -80,8 +85,10 @@ function buildConsolidatedSummaryTable(patients: PatientRecord[], period: string
 
   let totalTargetEpo = 0;
   let totalRealisasiEpo = 0;
+  let totalTargetFulfilled = 0;
   let totalPrc = 0;
   let totalSelectiveHb = 0;
+  let activeCount = 0;
 
   const getScheduleSortRank = (p: PatientRecord): number => {
     const day = (p.scheduleDay || '').toLowerCase();
@@ -108,23 +115,12 @@ function buildConsolidatedSummaryTable(patients: PatientRecord[], period: string
   });
 
   sortedPatients.forEach((patient, idx) => {
+    const stopped = isStoppedPatient(patient);
     const reco = getEffectivePatientRecommendation(patient, period, labScheduleMode);
     const effectiveHb = getEffectivePatientHb(patient, period, labScheduleMode);
-    const targetEpo = reco.totalEpoVials || 0;
-    
-    // Hitung realisasi dari dailyRecords atau weeks
-    let realisasiEpo = 0;
-    if (patient.dailyRecords) {
-      Object.values(patient.dailyRecords).forEach(r => {
-        if (r.status === 'Diberikan') realisasiEpo++;
-      });
-    } else if (patient.weeks) {
-      Object.values(patient.weeks).forEach(w => {
-        if (w.status === 'Diberikan') realisasiEpo++;
-      });
-    }
-
-    const prcBags = reco.transfusionBags || 0;
+    const targetEpo = stopped ? 0 : (reco.totalEpoVials || 0);
+    const realisasiEpo = countPatientGivenEpoVials(patient);
+    const prcBags = stopped ? 0 : (reco.transfusionBags || 0);
     const prevRounded = typeof patient.prevHbValue === 'number' && patient.prevHbValue > 0 
       ? Number(patient.prevHbValue.toFixed(1)) 
       : undefined;
@@ -133,10 +129,14 @@ function buildConsolidatedSummaryTable(patients: PatientRecord[], period: string
       (prevRounded === undefined && curRounded !== undefined && curRounded <= 8.9) || 
       Boolean(patient.isSelectiveHb);
 
-    totalTargetEpo += targetEpo;
+    if (!stopped) {
+      activeCount++;
+      totalTargetEpo += targetEpo;
+      totalTargetFulfilled += Math.min(realisasiEpo, targetEpo);
+      totalPrc += prcBags;
+      if (isSelective) totalSelectiveHb++;
+    }
     totalRealisasiEpo += realisasiEpo;
-    totalPrc += prcBags;
-    if (isSelective) totalSelectiveHb++;
 
     rows.push([
       String(idx + 1),
@@ -149,23 +149,25 @@ function buildConsolidatedSummaryTable(patients: PatientRecord[], period: string
         ? `1x/minggu (${patient.singleDay || 'Rutin'})` 
         : '2x/minggu',
       patient.scheduleShift,
-      patient.hbValue > 0 ? patient.hbValue.toFixed(1) : '0',
-      reco.title,
+      effectiveHb > 0 ? effectiveHb.toFixed(1) : '0',
+      stopped ? `${patient.patientStatus} (Non-Aktif)` : reco.title,
       String(targetEpo),
       String(realisasiEpo),
       prcBags > 0 ? `${prcBags} Kantong` : '-',
-      patient.overallStatus,
-      patient.labSchedule?.status || (patient.hbValue > 0 ? 'Selesai' : 'Belum Diambil'),
+      stopped ? (patient.patientStatus || 'Non-Aktif') : patient.overallStatus,
+      patient.labSchedule?.status || (effectiveHb > 0 ? 'Selesai' : 'Belum Diambil'),
       isSelective ? `⭐ Ya (< 9.0 g/dL${patient.prevHbValue ? ` [${patient.prevHbValue}]` : ''})` : 'Tidak',
       patient.clinicalNotes || '',
     ]);
   });
 
   // Baris Total Akumulasi
+  const progressPct = totalTargetEpo > 0 ? Math.round((totalTargetFulfilled / totalTargetEpo) * 100) : 0;
+  const extraVials = Math.max(0, totalRealisasiEpo - totalTargetFulfilled);
   rows.push([]);
   rows.push([
     '',
-    'TOTAL KESELURUHAN',
+    'TOTAL KESELURUHAN (PASIEN AKTIF)',
     '',
     '',
     '',
@@ -175,10 +177,12 @@ function buildConsolidatedSummaryTable(patients: PatientRecord[], period: string
     String(totalTargetEpo),
     String(totalRealisasiEpo),
     `${totalPrc} Kantong`,
-    `${patients.length} Pasien`,
+    `${activeCount} Aktif / ${patients.length} Total`,
     '',
     `${totalSelectiveHb} Pasien Pilihan`,
-    `Capaian: ${totalTargetEpo > 0 ? Math.round((totalRealisasiEpo / totalTargetEpo) * 100) : 0}%`,
+    extraVials > 0
+      ? `Capaian Target: ${totalTargetFulfilled}/${totalTargetEpo} (${progressPct}%) • +${extraVials} vial pra-Update Hb`
+      : `Capaian: ${progressPct}%`,
   ]);
 
   return rows;

@@ -6,7 +6,7 @@ import { ClinicalRecommendation, PatientRecord, WeekScheduleItem, HDFrequency, i
  * 2. Hb 6.0 - 6.9 g/dL: Transfusi 1 kantong
  * 3. Hb 7.0 - 8.9 g/dL: Terapi EPO 4 x 2000 IU (atau 2 x 2000 IU untuk pasien HD 1x/2 minggu)
  * 4. Hb 9.0 - 12.0 g/dL: Terapi EPO 1 x 2000 IU dalam 1 bulan
- * 5. HB diatas 12.00 mg/dl: Tidak mendapatkan terapi EPO
+ * 5. HB diatas 12.00 g/dL: Tidak mendapatkan terapi EPO
  * Catatan Klinis: Untuk pasien HD 1x/minggu dan 1x/2 minggu, pemberian EPO dimulai dari SESI AWAL HD.
  * Sedangkan untuk pasien HD 2x/minggu alokasi EPO dimulai pada pertemuan HD kedua.
  */
@@ -140,19 +140,19 @@ export function calculateClinicalRecommendation(hbValue: number, hdFrequency?: H
     };
   }
 
-  // 5. Protokol Klinis ke-5: HB diatas 12.00 mg/dl tidak mendapatkan terapi EPO
+  // 5. Protokol Klinis ke-5: HB diatas 12.00 g/dL tidak mendapatkan terapi EPO
   return {
     category: 'HOLD_EVALUASI',
-    title: 'Protokol 5: HB > 12.00 mg/dl — Tidak Mendapatkan Terapi EPO',
+    title: 'Protokol 5: HB > 12.00 g/dL — Tidak Mendapatkan Terapi EPO',
     badgeColor: 'text-purple-800 dark:text-purple-300',
     badgeBg: 'bg-purple-50 border-purple-200 dark:bg-purple-950/40 dark:border-purple-800',
     borderColor: 'border-purple-400',
-    doseDescription: 'Kadar HB > 12.00 mg/dl (g/dL). Sesuai Protokol Klinis ke-5: Tidak mendapatkan terapi EPO (Hold / Evaluasi Klinis DPJP).',
+    doseDescription: 'Kadar HB > 12.00 g/dL. Sesuai Protokol Klinis ke-5: Tidak mendapatkan terapi EPO (Hold / Evaluasi Klinis DPJP).',
     totalEpoIu: 0,
     totalEpoVials: 0,
     transfusionBags: 0,
     isInpatientNeeded: false,
-    notes: 'Protokol Klinis ke-5: Pasien dengan kadar HB diatas 12.00 mg/dl tidak mendapatkan terapi EPO guna mencegah risiko kardiovaskular, hiperviskositas darah, hipertensi intradialisis, dan trombosis akses vaskular.',
+    notes: 'Protokol Klinis ke-5: Pasien dengan kadar HB diatas 12.00 g/dL tidak mendapatkan terapi EPO guna mencegah risiko kardiovaskular, hiperviskositas darah, hipertensi intradialisis, dan trombosis akses vaskular.',
     protocolBadge: 'Protokol 5: Tanpa Terapi EPO (Hb > 12.00)',
   };
 }
@@ -668,4 +668,64 @@ export function sortPatientsAlphabetically<T extends { name: string }>(patientLi
   });
 }
 
+/**
+ * Nama petugas default untuk pencatatan tindakan pemberian/penundaan EPO.
+ */
+export const DEFAULT_NURSE_NAME = 'Rizky Wahyu A';
 
+/**
+ * Status pasien yang tidak lagi dihitung ke dalam kebutuhan aktif bulanan.
+ */
+export function isStoppedPatient(patient: Pick<PatientRecord, 'patientStatus'>): boolean {
+  return (
+    patient.patientStatus === 'Meninggal Dunia' ||
+    patient.patientStatus === 'Pindah RS' ||
+    patient.patientStatus === 'Berhenti HD'
+  );
+}
+
+/**
+ * Mendeteksi teks sel kustom non-EPO agar tidak ikut terhitung sebagai realisasi vial EPO.
+ */
+export function isNonEpoCellText(code?: string): boolean {
+  if (!code) return false;
+  const normalized = code.trim().toLowerCase();
+  return (
+    normalized === 'cek' ||
+    normalized === 'prc 1' ||
+    normalized === 'prc 2' ||
+    normalized === 'hd' ||
+    normalized === 'hold'
+  );
+}
+
+/**
+ * Menghitung jumlah vial EPO (2000 IU = 1 vial, 4000 IU = 2 vial) yang benar-benar telah diberikan
+ * dengan mengecualikan sel non-EPO (Cek, PRC, HD, Hold) dan mengambil nilai maksimum antara
+ * catatan harian dan mingguan agar tidak terjadi hitung ganda.
+ */
+export function countPatientGivenEpoVials(patient: PatientRecord): number {
+  let vialsInDaily = 0;
+  if (patient.dailyRecords) {
+    Object.values(patient.dailyRecords).forEach((r) => {
+      if (r.status !== 'Diberikan') return;
+      const code = (r.customCellText || '').trim();
+      if (isNonEpoCellText(code)) return;
+      if (r.doseIU === 0 && code !== '✅' && code !== '2000' && code !== '4000') return;
+      vialsInDaily += r.doseIU === 4000 || code === '4000' ? 2 : 1;
+    });
+  }
+
+  let vialsInWeeks = 0;
+  if (patient.weeks) {
+    (['week1', 'week2', 'week3', 'week4'] as const).forEach((w) => {
+      const wk = patient.weeks[w];
+      if (wk?.status === 'Diberikan') {
+        if (wk.doseIU === 0) return;
+        vialsInWeeks += wk.doseIU === 4000 ? 2 : 1;
+      }
+    });
+  }
+
+  return Math.max(vialsInDaily, vialsInWeeks);
+}

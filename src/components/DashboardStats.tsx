@@ -11,7 +11,11 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import { PatientRecord, LabScheduleScope } from '../types/dialysis';
-import { getEffectivePatientRecommendation } from '../services/clinicalRules';
+import {
+  getEffectivePatientRecommendation,
+  isStoppedPatient,
+  countPatientGivenEpoVials,
+} from '../services/clinicalRules';
 
 interface DashboardStatsProps {
   patients: PatientRecord[];
@@ -27,11 +31,6 @@ export const DashboardStats: React.FC<DashboardStatsProps> = ({
   const [showProtocol, setShowProtocol] = useState(false);
   const [showLogistics, setShowLogistics] = useState(false);
   const totalPatients = patients.length;
-
-  const isStoppedPatient = (p: PatientRecord) =>
-    p.patientStatus === 'Meninggal Dunia' ||
-    p.patientStatus === 'Pindah RS' ||
-    p.patientStatus === 'Berhenti HD';
 
   const activePatients = patients.filter((p) => !isStoppedPatient(p));
 
@@ -67,22 +66,7 @@ export const DashboardStats: React.FC<DashboardStatsProps> = ({
   let totalUsedVials = 0;
   let targetFulfilledDoses = 0;
   patients.forEach((p) => {
-    let vialsInDaily = 0;
-    if (p.dailyRecords) {
-      Object.values(p.dailyRecords).forEach((r) => {
-        if (r.status === 'Diberikan') {
-          vialsInDaily += r.doseIU === 4000 ? 2 : 1;
-        }
-      });
-    }
-    let vialsInWeeks = 0;
-    ['week1', 'week2', 'week3', 'week4'].forEach((w) => {
-      const wk = (p.weeks as any)?.[w];
-      if (wk?.status === 'Diberikan') {
-        vialsInWeeks += wk?.doseIU === 4000 ? 2 : 1;
-      }
-    });
-    const givenVials = Math.max(vialsInDaily, vialsInWeeks);
+    const givenVials = countPatientGivenEpoVials(p);
     totalUsedVials += givenVials;
 
     if (!isStoppedPatient(p)) {
@@ -143,8 +127,13 @@ export const DashboardStats: React.FC<DashboardStatsProps> = ({
             </span>
             <span className="text-xs text-slate-500 dark:text-slate-400">pasien</span>
           </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 pt-1.5 border-t border-slate-100 dark:border-slate-800">
-            Shift Pagi &amp; Siang
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 pt-1.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+            <span>Shift Pagi &amp; Siang</span>
+            {activePatients.length !== totalPatients && (
+              <span className="font-semibold text-rose-700 dark:text-rose-300">
+                {activePatients.length} aktif
+              </span>
+            )}
           </div>
         </div>
 
