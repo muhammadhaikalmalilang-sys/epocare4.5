@@ -12,7 +12,8 @@ import {
   FileSpreadsheet,
   RefreshCw
 } from 'lucide-react';
-import { PatientRecord } from '../types/dialysis';
+import { PatientRecord, LabScheduleScope } from '../types/dialysis';
+import { isStoppedPatient } from '../services/clinicalRules';
 import { 
   getMonthDaysInfo, 
   getDateDoseDisplayInfo, 
@@ -25,6 +26,7 @@ interface EpoSchedulePrintModalProps {
   onClose: () => void;
   patients: PatientRecord[];
   selectedMonth: string;
+  activeMonthMode?: LabScheduleScope;
 }
 
 interface DayScheduleData {
@@ -42,6 +44,7 @@ export const EpoSchedulePrintModal: React.FC<EpoSchedulePrintModalProps> = ({
   onClose,
   patients,
   selectedMonth,
+  activeMonthMode,
 }) => {
   // View mode: 'SINGLE_DAY' (Satu Tanggal Sesuai Gambar) | 'ALL_DAYS' (Semua Hari di Bulan Ini)
   const [viewMode, setViewMode] = useState<'SINGLE_DAY' | 'ALL_DAYS'>('SINGLE_DAY');
@@ -80,21 +83,36 @@ export const EpoSchedulePrintModal: React.FC<EpoSchedulePrintModalProps> = ({
       const dayData = monthInfo.days[d - 1];
       if (!dayData) continue;
 
-      const pagiList: { name: string; noRm: string; status: string; hb: number }[] = [];
-      const siangList: { name: string; noRm: string; status: string; hb: number }[] = [];
+      const pagiList: { name: string; noRm: string; status: string; hb: number; hdFrequency?: string; vials: number }[] = [];
+      const siangList: { name: string; noRm: string; status: string; hb: number; hdFrequency?: string; vials: number }[] = [];
 
       patients.forEach((patient) => {
-        const info: DateDoseInfo = getDateDoseDisplayInfo(patient, d, monthInfo);
-        
-        // Pasien yang terjadwal (2000), sudah diberikan (✅), atau ditunda (❌)
-        if (info.cellCode === '2000' || info.cellCode === '✅' || info.cellCode === '❌') {
+        if (isStoppedPatient(patient)) return;
+        const info: DateDoseInfo = getDateDoseDisplayInfo(patient, d, monthInfo, activeMonthMode);
+
+        // Pasien yang terjadwal (2000/4000), sudah diberikan (✅), atau ditunda (❌)
+        if (
+          info.cellCode === '2000' ||
+          info.cellCode === '4000' ||
+          info.cellCode === '✅' ||
+          info.cellCode === '❌'
+        ) {
           const isPagi = patient.scheduleShift.includes('Pagi');
+          const vials = info.doseIU === 4000 || info.cellCode === '4000' ? 2 : 1;
           const item = {
             name: patient.name,
             noRm: patient.noRm,
-            status: info.cellCode === '✅' ? '✓ Selesai' : info.cellCode === '❌' ? '✕ Ditunda' : '2000',
+            status:
+              info.cellCode === '✅'
+                ? '✓ Selesai'
+                : info.cellCode === '❌'
+                ? '✕ Ditunda'
+                : info.cellCode === '4000'
+                ? '4000'
+                : '2000',
             hb: patient.hbValue,
             hdFrequency: patient.hdFrequency,
+            vials,
           };
 
           if (isPagi) {
@@ -111,6 +129,9 @@ export const EpoSchedulePrintModal: React.FC<EpoSchedulePrintModalProps> = ({
 
       const dayName = dayNames[dayData.dayOfWeek] || 'Hari';
       const fullDateTitle = `${dayName}, ${d} ${formattedMonth}`;
+      const totalVials =
+        pagiList.reduce((s, item) => s + item.vials, 0) +
+        siangList.reduce((s, item) => s + item.vials, 0);
 
       list.push({
         dateNumber: d,
@@ -119,12 +140,12 @@ export const EpoSchedulePrintModal: React.FC<EpoSchedulePrintModalProps> = ({
         fullDateTitle,
         pagiPatients: pagiList,
         siangPatients: siangList,
-        totalEpo: pagiList.length + siangList.length,
+        totalEpo: totalVials,
       });
     }
 
     return list;
-  }, [patients, monthInfo, formattedMonth]);
+  }, [patients, monthInfo, formattedMonth, activeMonthMode]);
 
   // Daftar hari yang memiliki pasien EPO
   const activeEpoDays = useMemo(() => {

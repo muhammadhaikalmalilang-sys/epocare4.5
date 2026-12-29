@@ -714,7 +714,7 @@ export const PatientModal: React.FC<PatientModalProps> = ({
                     <label className="text-[10px] font-semibold text-slate-700 dark:text-slate-300" title="Nilai Hb bulan sebelumnya untuk kriteria Cek Hb Pilihan (< 9.0 g/dL)">
                       Hb Bulan Lalu
                     </label>
-                    {parseFloat(prevHbValue) <= 8.9 && parseFloat(prevHbValue) > 0 && (
+                    {parseFloat(prevHbValue.replace(',', '.')) <= 8.9 && parseFloat(prevHbValue.replace(',', '.')) > 0 && (
                       <span className="text-[8.5px] font-bold text-amber-600 dark:text-amber-400">
                         ≤ 8.9 (Pilihan)
                       </span>
@@ -742,7 +742,7 @@ export const PatientModal: React.FC<PatientModalProps> = ({
                     }}
                     placeholder="Contoh: 8.5"
                     className={`w-full px-2 py-1 text-xs font-bold font-mono rounded-md border ${
-                      parseFloat(prevHbValue) <= 8.9 && parseFloat(prevHbValue) > 0
+                      parseFloat(prevHbValue.replace(',', '.')) <= 8.9 && parseFloat(prevHbValue.replace(',', '.')) > 0
                         ? 'border-amber-400 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200'
                         : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white'
                     } focus:outline-hidden`}
@@ -789,7 +789,7 @@ export const PatientModal: React.FC<PatientModalProps> = ({
               </div>
 
               {/* Notifikasi Kategori Cek Hb Pilihan */}
-              {((parseFloat(prevHbValue) < 9.0 && parseFloat(prevHbValue) > 0) || isSelectiveHb) && (
+              {((parseFloat(prevHbValue.replace(',', '.')) < 9.0 && parseFloat(prevHbValue.replace(',', '.')) > 0) || isSelectiveHb) && (
                 <div className="p-1 px-2 rounded-md bg-amber-100/90 dark:bg-amber-950/70 border border-amber-300 dark:border-amber-800 flex items-center justify-between text-[10px] text-amber-900 dark:text-amber-200">
                   <span className="font-bold flex items-center gap-1">
                     <Sparkles className="w-3 h-3 text-amber-600" />

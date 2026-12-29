@@ -1630,41 +1630,50 @@ export function buildScheduleMatrixTable(
     ];
 
     let patientEpoGiven = 0;
+    const isStopped =
+      isMeninggal ||
+      patient.patientStatus === 'Berhenti HD' ||
+      patient.patientStatus === 'Pindah RS';
 
     for (let d = 1; d <= daysInMonth; d++) {
       const info = getDateDoseDisplayInfo(patient, d, { daysInMonth, days });
       if (!info.isHD) {
         row.push('-');
       } else {
-        if (!info.rescheduledToDate) {
-          dailyTotalPatients[d - 1]++;
-          if (patient.scheduleShift.includes('Pagi')) dailyPagiCount[d - 1]++;
-          else dailySiangCount[d - 1]++;
-        }
+        if (!isStopped) {
+          if (!info.rescheduledToDate) {
+            dailyTotalPatients[d - 1]++;
+            if (patient.scheduleShift.includes('Pagi')) dailyPagiCount[d - 1]++;
+            else dailySiangCount[d - 1]++;
+          }
 
-        if (info.cellCode === '2000') {
-          dailyEpoScheduledCount[d - 1]++;
+          if (info.cellCode === '2000') {
+            dailyEpoScheduledCount[d - 1] += 1;
+          } else if (info.cellCode === '4000') {
+            dailyEpoScheduledCount[d - 1] += 2;
+          } else if (info.cellCode === '✅' || (info.cellCode as any) === 'P') {
+            const vials = info.doseIU === 4000 ? 2 : 1;
+            patientEpoGiven += vials;
+            dailyEpoGivenCount[d - 1] += vials;
+          }
+
+          if (info.cellCode === 'PRC 2' || (info.cellCode as any) === 'PRC') {
+            dailyPrcCount[d - 1] += 2;
+          } else if (info.cellCode === 'PRC 1') {
+            dailyPrcCount[d - 1] += 1;
+          }
         } else if (info.cellCode === '✅' || (info.cellCode as any) === 'P') {
-          patientEpoGiven++;
-          dailyEpoGivenCount[d - 1]++;
-        }
-
-        if (info.cellCode === 'PRC 2' || (info.cellCode as any) === 'PRC') {
-          dailyPrcCount[d - 1] += 2;
-        } else if (info.cellCode === 'PRC 1') {
-          dailyPrcCount[d - 1] += 1;
+          patientEpoGiven += info.doseIU === 4000 ? 2 : 1;
         }
 
         row.push(info.cellCode);
       }
     }
 
-    const targetEpo = (isMeninggal || patient.patientStatus === 'Berhenti HD' || patient.patientStatus === 'Pindah RS')
-      ? 0
-      : reco.totalEpoVials;
+    const targetEpo = isStopped ? 0 : reco.totalEpoVials;
     grandTargetEpo += targetEpo;
-    grandRealisasiEpo += patientEpoGiven;
-    grandTotalPrc += (isMeninggal ? 0 : reco.transfusionBags);
+    grandRealisasiEpo += isStopped ? 0 : patientEpoGiven;
+    grandTotalPrc += isStopped ? 0 : reco.transfusionBags;
 
     const statusText = patient.patientStatus && patient.patientStatus !== 'Aktif'
       ? patient.patientStatus
@@ -1685,7 +1694,7 @@ export function buildScheduleMatrixTable(
       String(targetEpo),
       String(patientEpoGiven),
       `${patientEpoGiven} : ${targetEpo}`,
-      String((isMeninggal || reco.transfusionBags <= 0) ? '-' : reco.transfusionBags),
+      String((isStopped || reco.transfusionBags <= 0) ? '-' : reco.transfusionBags),
       statusText,
       finalNotes
     );

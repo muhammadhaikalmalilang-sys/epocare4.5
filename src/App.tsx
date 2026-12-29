@@ -22,6 +22,7 @@ import { PatientRecord, DoseStatus, HDDaySchedule, LabSchedule, LabScheduleScope
 import {
   calculateClinicalRecommendation,
   generateDefaultWeeks,
+  getEffectivePatientRecommendation,
   isDemoPatient,
   sortPatientsAlphabetically,
   DEFAULT_NURSE_NAME,
@@ -1104,11 +1105,15 @@ export default function App() {
               postponedToDate: targetNextDate,
               notes: notes || defaultNote,
             };
+            const existingNext = currentRecords[targetNextDate];
             currentRecords[targetNextDate] = {
-              ...(currentRecords[targetNextDate] || {}),
-              status: 'Belum',
+              ...(existingNext || {}),
+              status: existingNext?.status === 'Diberikan' ? 'Diberikan' : 'Belum',
               postponedFromDate: dateNumber,
-              notes: `Jadwal Pengganti dari penundaan tgl ${dateNumber}`,
+              notes:
+                existingNext?.status === 'Diberikan'
+                  ? existingNext.notes || `Pengalihan dari penundaan tgl ${dateNumber}`
+                  : `Jadwal Pengganti dari penundaan tgl ${dateNumber}`,
             };
             setToastNotification({
               type: 'info',
@@ -1128,16 +1133,18 @@ export default function App() {
           }
         } else if (newStatus === 'Diberikan') {
           const nowStr = new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
+          const resolvedDose = doseIU !== undefined ? doseIU : (currentRecords[dateNumber]?.doseIU ?? 2000);
           currentRecords[dateNumber] = {
             ...(currentRecords[dateNumber] || {}),
             status: 'Diberikan',
+            doseIU: resolvedDose,
             administeredAt: nowStr,
             administeredBy: nurseName || DEFAULT_NURSE_NAME,
             notes: notes || undefined,
           };
           setToastNotification({
             type: 'success',
-            message: `EPO Diberikan (✅) 2000 IU pada tanggal ${dateNumber}.`,
+            message: `EPO Diberikan (✅) ${resolvedDose} IU pada tanggal ${dateNumber}.`,
           });
         } else if (newStatus === 'Batal') {
           currentRecords[dateNumber] = {
@@ -1191,52 +1198,95 @@ export default function App() {
           });
         }
 
-        // Hitung total dosis diberikan dan sinkronkan dengan status overall
-        let totalGiven = 0;
+        const activeMode = monthScheduleModes[selectedMonth];
+        const effReco = getEffectivePatientRecommendation(patient, selectedMonth, activeMode);
+
+        // Hitung total vial EPO diberikan (4000 IU = 2 vial) dan sinkronkan status overall
+        let totalGivenVials = 0;
         for (let d = 1; d <= monthInfo.daysInMonth; d++) {
-          const info = getDateDoseDisplayInfo({ ...patient, dailyRecords: currentRecords }, d, monthInfo);
-          if (info.cellCode === '✅' || (info.cellCode as any) === 'P') totalGiven++;
+          const info = getDateDoseDisplayInfo({ ...patient, dailyRecords: currentRecords }, d, monthInfo, activeMode);
+          if (info.cellCode === '✅' || (info.cellCode as any) === 'P') {
+            totalGivenVials += info.doseIU === 4000 ? 2 : 1;
+          }
         }
 
         let overallStatus = patient.overallStatus;
-        if (patient.recommendation.category === 'TRANSFUSI_2_RAWAT_INAP') {
+        if (effReco.category === 'TRANSFUSI_2_RAWAT_INAP') {
           overallStatus = 'Perlu Perhatian';
-        } else if (totalGiven >= patient.recommendation.totalEpoVials && patient.recommendation.totalEpoVials > 0) {
+        } else if (totalGivenVials >= effReco.totalEpoVials && effReco.totalEpoVials > 0) {
           overallStatus = 'Selesai';
-        } else if (totalGiven > 0) {
+        } else if (totalGivenVials > 0) {
           overallStatus = 'Berjalan';
+        } else {
+          overallStatus = 'Menunggu';
         }
 
-        // Sinkronkan ke alokasi minggu (weeks) secara akurat
+        // Sinkronkan ke alokasi minggu (weeks) secara akurat tanpa merusak dosis non-EPO atau sesi lain di minggu sama
         const updatedWeeks = { ...patient.weeks };
-        const originalSourceDate = currentRecords[dateNumber]?.postponedFromDate || dateNumber;
-        const weekNum = getHDSessionWeek(originalSourceDate, monthInfo.daysInMonth, patient.scheduleDay, currentRecords[dateNumber]?.postponedFromDate, patient.singleDay, patient.hdFrequency, selectedMonth);
+        const recAtDate = currentRecords[dateNumber];
+        const originalSourceDate = recAtDate?.postponedFromDate || dateNumber;
+        const weekNum = getHDSessionWeek(
+          originalSourceDate,
+          monthInfo.daysInMonth,
+          patient.scheduleDay,
+          recAtDate?.postponedFromDate,
+          patient.singleDay,
+          patient.hdFrequency,
+          selectedMonth
+        );
         const weekKey = `week${weekNum}` as 'week1' | 'week2' | 'week3' | 'week4';
+        const isEpoAction =
+          !isNonEpoCellText(customCellText) &&
+          (customCellText === '✅' || customCellText === '2000' || customCellText === '4000' || customCellText === undefined) &&
+          (recAtDate?.doseIU !== 0 || customCellText === '✅');
+
         if (updatedWeeks[weekKey]) {
-          if (newStatus === 'Diberikan') {
+          if (newStatus === 'Diberikan' && isEpoAction) {
             updatedWeeks[weekKey] = {
               ...updatedWeeks[weekKey],
               status: 'Diberikan',
-              administeredAt: currentRecords[dateNumber]?.administeredAt,
-              administeredBy: currentRecords[dateNumber]?.administeredBy,
-              notes: currentRecords[dateNumber]?.postponedFromDate 
-                ? `Diberikan pada Hari Kedua (tgl ${dateNumber}) pengalihan dari penundaan tgl ${currentRecords[dateNumber].postponedFromDate}`
+              doseIU: recAtDate?.doseIU || (customCellText === '4000' ? 4000 : updatedWeeks[weekKey].doseIU || 2000),
+              administeredAt: recAtDate?.administeredAt,
+              administeredBy: recAtDate?.administeredBy,
+              notes: recAtDate?.postponedFromDate
+                ? `Diberikan pada Hari Kedua (tgl ${dateNumber}) pengalihan dari penundaan tgl ${recAtDate.postponedFromDate}`
                 : undefined,
             };
-          } else if (newStatus === 'Tunda') {
+          } else if (newStatus === 'Tunda' && !isNonEpoCellText(customCellText)) {
             updatedWeeks[weekKey] = {
               ...updatedWeeks[weekKey],
               status: 'Tunda',
               notes: targetNextDate ? `Ditunda tgl ${dateNumber}, dialihkan ke sesi HD berikutnya tgl ${targetNextDate}` : 'Ditunda',
             };
-          } else if (newStatus === 'Belum') {
-            updatedWeeks[weekKey] = {
-              ...updatedWeeks[weekKey],
-              status: 'Belum',
-              notes: undefined,
-              administeredAt: undefined,
-              administeredBy: undefined,
-            };
+          } else if (newStatus === 'Belum' && customCellText === undefined) {
+            let hasOtherGivenInWeek = false;
+            for (let d = 1; d <= monthInfo.daysInMonth; d++) {
+              const otherRec = currentRecords[d];
+              if (!otherRec || otherRec.status !== 'Diberikan') continue;
+              if (isNonEpoCellText(otherRec.customCellText)) continue;
+              const otherWeek = getHDSessionWeek(
+                otherRec.postponedFromDate || d,
+                monthInfo.daysInMonth,
+                patient.scheduleDay,
+                otherRec.postponedFromDate,
+                patient.singleDay,
+                patient.hdFrequency,
+                selectedMonth
+              );
+              if (otherWeek === weekNum) {
+                hasOtherGivenInWeek = true;
+                break;
+              }
+            }
+            if (!hasOtherGivenInWeek) {
+              updatedWeeks[weekKey] = {
+                ...updatedWeeks[weekKey],
+                status: 'Belum',
+                notes: undefined,
+                administeredAt: undefined,
+                administeredBy: undefined,
+              };
+            }
           }
         }
 
@@ -1274,7 +1324,7 @@ export default function App() {
       const currentRecords = { ...(patient.dailyRecords || {}) };
 
       // Deteksi apa isi/dosis sesi di sourceDate sebelum di-reschedule
-      const sourceInfo = getDateDoseDisplayInfo(patient, sourceDate, monthInfo);
+      const sourceInfo = getDateDoseDisplayInfo(patient, sourceDate, monthInfo, monthScheduleModes[selectedMonth]);
       const inheritedDose = sourceInfo.doseIU || (sourceInfo.cellCode === '4000' ? 4000 : (sourceInfo.cellCode === '2000' ? 2000 : undefined));
       let inheritedCellCode: string = 'HD';
 
@@ -2318,6 +2368,7 @@ export default function App() {
         onClose={() => setIsEpoSchedulePrintModalOpen(false)}
         patients={patients}
         selectedMonth={selectedMonth}
+        activeMonthMode={monthScheduleModes[selectedMonth]}
       />
 
       <BulkImportModal

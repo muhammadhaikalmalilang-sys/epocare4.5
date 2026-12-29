@@ -807,6 +807,7 @@ export function createApiApp(): Express {
         }
       }
 
+      let idsToDelete: string[] = [];
       if (mode === 'replace') {
         const { data: existingRows, error: listErr } = await client
           .from('epocare_patients')
@@ -822,22 +823,9 @@ export function createApiApp(): Express {
         }
 
         const incomingIds = new Set(rows.map((r) => r.id));
-        const idsToDelete = (existingRows || [])
+        idsToDelete = (existingRows || [])
           .map((r) => String(r.id))
           .filter((id) => !incomingIds.has(id));
-
-        if (idsToDelete.length > 0) {
-          const { error: delErr } = await client
-            .from('epocare_patients')
-            .delete()
-            .eq('month_period', monthPeriod)
-            .in('id', idsToDelete);
-
-          if (delErr) {
-            console.error('Supabase delete stale patients failed:', delErr.message);
-            return res.status(500).json({ error: 'Gagal membersihkan data pasien lama di Supabase.' });
-          }
-        }
       }
 
       const upsertTasks: PromiseLike<{ error: { code?: string; message?: string } | null }>[] = [];
@@ -878,6 +866,27 @@ export function createApiApp(): Express {
           }
           console.error('Supabase batch upsert failed:', resItem.error.message);
           return res.status(500).json({ error: 'Gagal menyimpan data pasien ke Supabase.' });
+        }
+      }
+
+      if (mode === 'replace' && idsToDelete.length > 0) {
+        const DELETE_CHUNK_SIZE = 200;
+        const deleteTasks: PromiseLike<{ error: { code?: string; message?: string } | null }>[] = [];
+        for (let i = 0; i < idsToDelete.length; i += DELETE_CHUNK_SIZE) {
+          deleteTasks.push(
+            client
+              .from('epocare_patients')
+              .delete()
+              .eq('month_period', monthPeriod)
+              .in('id', idsToDelete.slice(i, i + DELETE_CHUNK_SIZE))
+          );
+        }
+        const deleteResults = await Promise.all(deleteTasks);
+        for (const delRes of deleteResults) {
+          if (delRes.error) {
+            console.error('Supabase delete stale patients failed:', delRes.error.message);
+            return res.status(500).json({ error: 'Gagal membersihkan data pasien lama di Supabase.' });
+          }
         }
       }
 
