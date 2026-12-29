@@ -176,6 +176,7 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
     th.text-center, td.text-center { text-align: center; }
     .font-mono { font-family: monospace; }
     .font-bold { font-weight: 700; }
+    .text-emerald-700 { color: #047857; }
     .protocol-header { font-weight: 800; font-size: 11px; }
     .protocol-1 { background-color: #ffe4e6 !important; color: #881337 !important; }
     .protocol-2 { background-color: #fef3c7 !important; color: #78350f !important; }
@@ -395,18 +396,33 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
                             <td className="border border-slate-300 dark:border-slate-700 p-1">
                               <span className="font-semibold">{getReco(p).title}</span>
                             </td>
-                            <td className="border border-slate-300 dark:border-slate-700 p-1 text-center">
-                              {p.weeks?.week1?.status === 'Tidak Ada Jadwal' ? '-' : p.weeks?.week1?.status}
-                            </td>
-                            <td className="border border-slate-300 dark:border-slate-700 p-1 text-center">
-                              {p.weeks?.week2?.status === 'Tidak Ada Jadwal' ? '-' : p.weeks?.week2?.status}
-                            </td>
-                            <td className="border border-slate-300 dark:border-slate-700 p-1 text-center">
-                              {p.weeks?.week3?.status === 'Tidak Ada Jadwal' ? '-' : p.weeks?.week3?.status}
-                            </td>
-                            <td className="border border-slate-300 dark:border-slate-700 p-1 text-center">
-                              {p.weeks?.week4?.status === 'Tidak Ada Jadwal' ? '-' : p.weeks?.week4?.status}
-                            </td>
+                            {(['week1', 'week2', 'week3', 'week4'] as const).map((wkKey) => {
+                              const st = p.weeks?.[wkKey]?.status;
+                              if (!st || st === 'Tidak Ada Jadwal') {
+                                return (
+                                  <td key={wkKey} className="border border-slate-300 dark:border-slate-700 p-1 text-center">
+                                    -
+                                  </td>
+                                );
+                              }
+                              if (st === 'Diberikan') {
+                                return (
+                                  <td
+                                    key={wkKey}
+                                    className="border border-slate-300 dark:border-slate-700 p-1 text-center font-bold text-emerald-700 dark:text-emerald-400 text-xs leading-none"
+                                    title="Diberikan"
+                                    aria-label="Diberikan"
+                                  >
+                                    ✓
+                                  </td>
+                                );
+                              }
+                              return (
+                                <td key={wkKey} className="border border-slate-300 dark:border-slate-700 p-1 text-center">
+                                  {st}
+                                </td>
+                              );
+                            })}
                             <td className="border border-slate-300 dark:border-slate-700 p-1 text-slate-500">
                               {(!p.clinicalNotes || isRemovedNote(p.clinicalNotes)) ? '-' : p.clinicalNotes}
                             </td>
