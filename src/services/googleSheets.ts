@@ -1030,13 +1030,19 @@ function getRawDateDoseDisplayInfo(
   );
   if (incomingSourceDate !== undefined && incomingSourceDate !== null) {
     const srcDateNum = typeof incomingSourceDate === 'number' ? incomingSourceDate : parseInt(String(incomingSourceDate), 10);
+    const srcRec = patient.dailyRecords?.[srcDateNum];
+    const defaultInheritedDose =
+      patient.hdFrequency === '1 kali / 2 minggu' && reco.category === 'EPO_4X_2000' ? 4000 : 2000;
+    const inheritedDose = srcRec?.doseIU || existingRecord?.doseIU || defaultInheritedDose;
+    const inheritedCellCode = inheritedDose === 4000 ? '4000' : '2000';
     return {
       isHD: true,
       isHbCheck,
       isPrimary: true,
       pairedDate,
-      cellCode: '2000',
-      title: `2000 = Terjadwal EPO (Pengalihan dari penundaan tgl ${srcDateNum})`,
+      cellCode: inheritedCellCode,
+      doseIU: inheritedDose,
+      title: `${inheritedCellCode} = Terjadwal EPO${inheritedDose === 4000 ? ' (2 Vial)' : ''} (Pengalihan dari penundaan tgl ${srcDateNum})`,
       isCatchUp: true,
       canTakeAction: true,
       currentStatus: 'Belum',
@@ -1139,13 +1145,38 @@ function getRawDateDoseDisplayInfo(
 
     if (reco.category === 'EPO_4X_2000') {
       if (patient.hdFrequency === '1 kali / 2 minggu') {
+        const givenVialsS1 = Object.values(patient.dailyRecords || {}).reduce((sum, r) => {
+          if (r.status !== 'Diberikan') return sum;
+          const code = (r.customCellText || '').trim().toLowerCase();
+          if (code === 'cek' || code === 'prc 1' || code === 'prc 2' || code === 'hd' || code === 'hold') return sum;
+          if (r.doseIU === 0 && code !== '✅' && code !== '2000' && code !== '4000') return sum;
+          return sum + (r.doseIU === 4000 || code === '4000' ? 2 : 1);
+        }, 0);
+        if (givenVialsS1 >= 4) {
+          return {
+            isHD: true,
+            isHbCheck: true,
+            isPrimary: false,
+            pairedDate: nextHDDate,
+            cellCode: 'HD',
+            title: 'HD = Sesi Rutin (Target 4 vial EPO bulan ini telah tercapai)',
+            isCatchUp: false,
+            canTakeAction: true,
+            labCheckInfo: patient.labSchedule ? {
+              testType: patient.labSchedule.testType,
+              status: 'Selesai',
+              notes: patient.labSchedule.notes,
+            } : undefined,
+          };
+        }
         return {
           isHD: true,
           isHbCheck: true,
           isPrimary: true,
           pairedDate: nextHDDate,
-          cellCode: '2000',
-          title: `2000 = Terjadwal EPO Sesi 1 (HD 1x/2 Minggu - Sesi Awal HD) • Cek Lab Selesai (${effectiveHb > 0 ? effectiveHb.toFixed(1) + ' g/dL' : 'Hb: 0'})`,
+          cellCode: '4000',
+          doseIU: 4000,
+          title: `4000 = Terjadwal EPO Sesi 1 (2 Vial • HD 1x/2 Minggu - Sesi Awal HD) • Cek Lab Selesai (${effectiveHb > 0 ? effectiveHb.toFixed(1) + ' g/dL' : 'Hb: 0'})`,
           isCatchUp: false,
           canTakeAction: true,
           currentStatus: 'Belum',
@@ -1329,46 +1360,58 @@ function getRawDateDoseDisplayInfo(
 
   // 6. KATEGORI TERAPI EPO 4x 2000 IU (DOSIS PENUH)
   // Sesuai Protokol Klinis Hemodialisa:
-  // - Pasien 1x/2 minggu: kuota tepat 2x 2000 IU per bulan
+  // - Pasien 1x/2 minggu: kuota tepat 2x 4000 IU (4 vial / 8.000 IU) per bulan (Sesi 1 & Sesi 2)
   // - Pasien 1x/minggu: kuota tepat 4x 2000 IU per bulan (4 sesi pertama)
   // - Pasien 2x/minggu: kuota tepat 4x 2000 IU per bulan (pertemuan HD ke-2 + 3 sesi Hari Awal berikutnya)
   if (patient.hdFrequency === '1 kali / 2 minggu') {
+    const givenVials = Object.values(patient.dailyRecords || {}).reduce((sum, r) => {
+      if (r.status !== 'Diberikan') return sum;
+      const code = (r.customCellText || '').trim().toLowerCase();
+      if (code === 'cek' || code === 'prc 1' || code === 'prc 2' || code === 'hd' || code === 'hold') return sum;
+      if (r.doseIU === 0 && code !== '✅' && code !== '2000' && code !== '4000') return sum;
+      return sum + (r.doseIU === 4000 || code === '4000' ? 2 : 1);
+    }, 0);
+
     if (sessionIndex === 2) {
+      if (givenVials >= 4) {
+        return {
+          isHD: true,
+          isHbCheck: false,
+          isPrimary: false,
+          pairedDate: nextHDDate,
+          cellCode: 'HD',
+          title: 'HD = Sesi Rutin (Target 4 vial EPO bulan ini telah tercapai)',
+          isCatchUp: false,
+          canTakeAction: true,
+        };
+      }
       return {
         isHD: true,
         isHbCheck: false,
         isPrimary: true,
         pairedDate: nextHDDate,
-        cellCode: '2000',
-        title: `2000 = Terjadwal EPO Sesi 2 (HD 1x/2 Minggu)`,
+        cellCode: '4000',
+        doseIU: 4000,
+        title: `4000 = Terjadwal EPO Sesi 2 (2 Vial • HD 1x/2 Minggu)`,
         isCatchUp: false,
         canTakeAction: true,
         currentStatus: 'Belum',
         postponedToDate: nextHDDate || undefined,
       };
     }
-    const givenCount = Object.values(patient.dailyRecords || {}).filter((r) => r.status === 'Diberikan').length;
-    if (givenCount < 2) {
-      return {
-        isHD: true,
-        isHbCheck: false,
-        isPrimary: true,
-        pairedDate: nextHDDate,
-        cellCode: '2000',
-        title: `2000 = Terjadwal EPO Sesi 3 (HD 1x/2 Minggu)`,
-        isCatchUp: false,
-        canTakeAction: true,
-        currentStatus: 'Belum',
-        postponedToDate: nextHDDate || undefined,
-      };
-    }
+
+    // Sesi ke-3 dst (bulan dengan 3 sesi HD 1x/2 minggu): tetap HD rutin
+    // kecuali menerima pengalihan penundaan yang sudah ditangani pada prioritas #2 di atas.
     return {
       isHD: true,
       isHbCheck: false,
       isPrimary: false,
       pairedDate: nextHDDate,
       cellCode: 'HD',
-      title: 'HD = Sesi Rutin (Target 2x EPO bulan ini telah tercapai)',
+      title:
+        givenVials >= 4
+          ? 'HD = Sesi Rutin (Target 4 vial EPO bulan ini telah tercapai)'
+          : 'HD = Sesi Rutin (Kuota 2x 4000 IU / 4 vial terjadwal di Sesi 1 & Sesi 2)',
       isCatchUp: false,
       canTakeAction: true,
     };

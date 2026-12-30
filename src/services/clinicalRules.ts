@@ -4,7 +4,7 @@ import { ClinicalRecommendation, PatientRecord, WeekScheduleItem, HDFrequency, i
  * Menghitung dosis & rekomendasi klinis berdasarkan nilai Hb awal bulan:
  * 1. Hb < 5.9 g/dL: Transfusi 2 kantong via rawat inap
  * 2. Hb 6.0 - 6.9 g/dL: Transfusi 1 kantong
- * 3. Hb 7.0 - 8.9 g/dL: Terapi EPO 4 x 2000 IU (atau 2 x 2000 IU untuk pasien HD 1x/2 minggu)
+ * 3. Hb 7.0 - 8.9 g/dL: Terapi EPO 4 x 2000 IU (atau 2 x 4000 IU / 4 vial untuk pasien HD 1x/2 minggu)
  * 4. Hb 9.0 - 12.0 g/dL: Terapi EPO 1 x 2000 IU dalam 1 bulan
  * 5. HB diatas 12.00 g/dL: Tidak mendapatkan terapi EPO
  * Catatan Klinis: Untuk pasien HD 1x/minggu dan 1x/2 minggu, pemberian EPO dimulai dari SESI AWAL HD.
@@ -72,17 +72,17 @@ export function calculateClinicalRecommendation(hbValue: number, hdFrequency?: H
     if (hdFrequency === '1 kali / 2 minggu') {
       return {
         category: 'EPO_4X_2000',
-        title: 'Terapi EPO 2 x 2000 IU (HD 1x/2 Minggu)',
+        title: 'Terapi EPO 2 x 4000 IU (HD 1x/2 Minggu)',
         badgeColor: 'text-blue-800 dark:text-blue-300',
         badgeBg: 'bg-blue-50 border-blue-200 dark:bg-blue-950/40 dark:border-blue-800',
         borderColor: 'border-blue-400',
-        doseDescription: 'Eritropoietin 2x 2000 IU (total 4.000 IU / 2 ampul, pemberian dimulai dari sesi awal HD)',
-        totalEpoIu: 4000,
-        totalEpoVials: 2,
+        doseDescription: 'Eritropoietin 2x 4000 IU (total 8.000 IU / 4 vial, pemberian dimulai dari sesi awal HD)',
+        totalEpoIu: 8000,
+        totalEpoVials: 4,
         transfusionBags: 0,
         isInpatientNeeded: false,
-        notes: 'Hb 7.0 - 8.9 g/dL (Frekuensi HD 1 kali / 2 minggu). Pemberian EPO dimulai dari SESI AWAL HD (Sesi 1: 2000 IU) dan dilanjutkan pada Sesi 2 (14 hari kemudian: 2000 IU). Kuota bulanan terpenuhi tepat 2 ampul (4.000 IU/bulan).',
-        protocolBadge: 'EPO: 2x 2000 IU (1x/2 Minggu)',
+        notes: 'Hb 7.0 - 8.9 g/dL (Frekuensi HD 1 kali / 2 minggu). Pemberian EPO dimulai dari SESI AWAL HD (Sesi 1: 4000 IU / 2 vial) dan dilanjutkan pada Sesi 2 (14 hari kemudian: 4000 IU / 2 vial). Kuota bulanan terpenuhi tepat 4 vial (8.000 IU/bulan).',
+        protocolBadge: 'EPO: 2x 4000 IU (4 Vial)',
       };
     }
     if (hdFrequency === '1 kali dalam satu minggu') {
@@ -448,8 +448,8 @@ export function generateDefaultWeeks(
         weekNumber: firstWeekNum as 1 | 2,
         plannedDate: firstDate.dateString,
         status: 'Belum',
-        doseIU: 2000,
-        notes: 'Pemberian EPO Sesi Awal HD (1x/2 Minggu)',
+        doseIU: 4000,
+        notes: 'Pemberian EPO Sesi Awal HD 4000 IU / 2 vial (1x/2 Minggu)',
       };
 
       if (secondDate.dateNumber !== firstDate.dateNumber) {
@@ -457,8 +457,8 @@ export function generateDefaultWeeks(
           weekNumber: secondWeekNum as 3 | 4,
           plannedDate: secondDate.dateString,
           status: 'Belum',
-          doseIU: 2000,
-          notes: 'Pemberian EPO Sesi HD Kedua (1x/2 Minggu)',
+          doseIU: 4000,
+          notes: 'Pemberian EPO Sesi HD Kedua 4000 IU / 2 vial (1x/2 Minggu)',
         };
       }
 

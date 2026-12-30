@@ -232,14 +232,14 @@ export const normalizePatientsForMonth = (
           recommendation.category !== expectedReco.category ||
           (p.hdFrequency === '1 kali / 2 minggu' &&
             expectedReco.category === 'EPO_4X_2000' &&
-            recommendation.totalEpoVials !== 2)
+            (recommendation.totalEpoVials !== 4 || recommendation.totalEpoIu !== 8000))
         ) {
           recommendation = expectedReco;
         }
       } else if (
         p.hdFrequency === '1 kali / 2 minggu' &&
         recommendation?.category === 'EPO_4X_2000' &&
-        recommendation.totalEpoVials !== 2
+        (recommendation.totalEpoVials !== 4 || recommendation.totalEpoIu !== 8000)
       ) {
         recommendation = calculateClinicalRecommendation(normalizedHb, p.hdFrequency);
       }
@@ -379,7 +379,11 @@ export const normalizePatientsForMonth = (
             const secondWeekNum = (secondSession && secondSession.dateNumber <= 21) ? 3 : 4;
             const w1Key = `week${firstWeekNum}` as 'week1' | 'week2';
             const w2Key = `week${secondWeekNum}` as 'week3' | 'week4';
-            if (weeks[w1Key]?.plannedDate !== firstSession.dateString) {
+            const shouldSyncBiweeklyWeeks =
+              weeks[w1Key]?.plannedDate !== firstSession.dateString ||
+              (weeks[w1Key]?.status !== 'Diberikan' && weeks[w1Key]?.doseIU !== 4000) ||
+              (Boolean(secondSession) && weeks[w2Key]?.status !== 'Diberikan' && weeks[w2Key]?.doseIU !== 4000);
+            if (shouldSyncBiweeklyWeeks) {
               const newWeeks: PatientRecord['weeks'] = {
                 week1: { weekNumber: 1, status: 'Tidak Ada Jadwal', doseIU: 0 },
                 week2: { weekNumber: 2, status: 'Tidak Ada Jadwal', doseIU: 0 },
@@ -390,16 +394,20 @@ export const normalizePatientsForMonth = (
                 weekNumber: firstWeekNum as 1 | 2,
                 plannedDate: firstSession.dateString,
                 status: weeks[w1Key]?.status || 'Belum',
-                doseIU: 2000,
-                notes: 'Terjadwal EPO Sesi Awal HD (1x/2 Minggu)',
+                doseIU: weeks[w1Key]?.status === 'Diberikan' ? (weeks[w1Key]?.doseIU || 4000) : 4000,
+                administeredAt: weeks[w1Key]?.administeredAt,
+                administeredBy: weeks[w1Key]?.administeredBy,
+                notes: weeks[w1Key]?.notes || 'Terjadwal EPO Sesi Awal HD 4000 IU / 2 vial (1x/2 Minggu)',
               };
               if (secondSession) {
                 newWeeks[w2Key] = {
                   weekNumber: secondWeekNum as 3 | 4,
                   plannedDate: secondSession.dateString,
                   status: weeks[w2Key]?.status || 'Belum',
-                  doseIU: 2000,
-                  notes: 'Terjadwal EPO Sesi HD Kedua (1x/2 Minggu)',
+                  doseIU: weeks[w2Key]?.status === 'Diberikan' ? (weeks[w2Key]?.doseIU || 4000) : 4000,
+                  administeredAt: weeks[w2Key]?.administeredAt,
+                  administeredBy: weeks[w2Key]?.administeredBy,
+                  notes: weeks[w2Key]?.notes || 'Terjadwal EPO Sesi HD Kedua 4000 IU / 2 vial (1x/2 Minggu)',
                 };
               }
               weeks = newWeeks;
@@ -1062,18 +1070,20 @@ export default function App() {
             currentRecords[dateNumber]?.postponedFromDate ||
             (parsedFromNote ? parseInt(parsedFromNote, 10) : undefined);
 
+          const resolvedCustomDose =
+            doseIU !== undefined
+              ? doseIU
+              : isNonEpoCellText(customCellText)
+              ? 0
+              : customCellText === '4000'
+              ? 4000
+              : 2000;
+
           currentRecords[dateNumber] = {
             ...(currentRecords[dateNumber] || {}),
             status: isGiven ? 'Diberikan' : newStatus,
             customCellText: customCellText || undefined,
-            doseIU:
-              doseIU !== undefined
-                ? doseIU
-                : isNonEpoCellText(customCellText)
-                ? 0
-                : customCellText === '4000'
-                ? 4000
-                : 2000,
+            doseIU: resolvedCustomDose,
             administeredAt: isGiven ? nowStr : undefined,
             administeredBy: isGiven ? (nurseName || DEFAULT_NURSE_NAME) : undefined,
             ...(newStatus === 'Tunda' && targetNextDate ? { postponedToDate: targetNextDate } : {}),
@@ -1082,11 +1092,18 @@ export default function App() {
           };
 
           if (newStatus === 'Tunda' && targetNextDate) {
+            const existingNext = currentRecords[targetNextDate];
             currentRecords[targetNextDate] = {
-              ...(currentRecords[targetNextDate] || {}),
-              status: currentRecords[targetNextDate]?.status || 'Belum',
+              ...(existingNext || {}),
+              status: existingNext?.status === 'Diberikan' ? 'Diberikan' : existingNext?.status || 'Belum',
+              doseIU:
+                existingNext?.status === 'Diberikan'
+                  ? existingNext.doseIU
+                  : resolvedCustomDose,
               postponedFromDate: dateNumber,
-              notes: currentRecords[targetNextDate]?.notes || `Jadwal Pengganti dari penundaan tgl ${dateNumber}`,
+              notes:
+                existingNext?.notes ||
+                `Jadwal Pengganti (${resolvedCustomDose} IU) dari penundaan tgl ${dateNumber}`,
             };
           }
 
@@ -1095,6 +1112,16 @@ export default function App() {
             message: `Isi sel tgl ${dateNumber} diubah menjadi "${customCellText}". Seluruh terapi sebelumnya tetap tersimpan utuh!`,
           });
         } else if (newStatus === 'Tunda') {
+          const activeModeForPostpone = monthScheduleModes[selectedMonth];
+          const recoForPostpone = getEffectivePatientRecommendation(patient, selectedMonth, activeModeForPostpone);
+          const defaultPostponeDose =
+            patient.hdFrequency === '1 kali / 2 minggu' && recoForPostpone.category === 'EPO_4X_2000'
+              ? 4000
+              : 2000;
+          const postponedDose =
+            doseIU !== undefined
+              ? doseIU
+              : currentRecords[dateNumber]?.doseIU ?? defaultPostponeDose;
           if (targetNextDate) {
             const isBiweekly = patient.hdFrequency === '1 kali / 2 minggu';
             const defaultNote = isBiweekly
@@ -1102,6 +1129,7 @@ export default function App() {
               : `Ditunda tgl ${dateNumber}, dialihkan ke sesi HD berikutnya tgl ${targetNextDate}`;
             currentRecords[dateNumber] = {
               status: 'Tunda',
+              doseIU: postponedDose,
               postponedToDate: targetNextDate,
               notes: notes || defaultNote,
             };
@@ -1109,21 +1137,23 @@ export default function App() {
             currentRecords[targetNextDate] = {
               ...(existingNext || {}),
               status: existingNext?.status === 'Diberikan' ? 'Diberikan' : 'Belum',
+              doseIU: existingNext?.status === 'Diberikan' ? existingNext.doseIU : postponedDose,
               postponedFromDate: dateNumber,
               notes:
                 existingNext?.status === 'Diberikan'
                   ? existingNext.notes || `Pengalihan dari penundaan tgl ${dateNumber}`
-                  : `Jadwal Pengganti dari penundaan tgl ${dateNumber}`,
+                  : `Jadwal Pengganti (${postponedDose} IU) dari penundaan tgl ${dateNumber}`,
             };
             setToastNotification({
               type: 'info',
               message: isBiweekly
-                ? `Pemberian EPO tgl ${dateNumber} Ditunda (❌) dan otomatis dialihkan ke sesi HD 14 hari berikutnya tgl ${targetNextDate}.`
+                ? `Pemberian EPO tgl ${dateNumber} (${postponedDose} IU) Ditunda (❌) dan otomatis dialihkan ke sesi HD 14 hari berikutnya tgl ${targetNextDate}.`
                 : `Pemberian EPO tgl ${dateNumber} Ditunda (❌) dan otomatis dialihkan ke sesi HD berikutnya tgl ${targetNextDate}.`,
             });
           } else {
             currentRecords[dateNumber] = {
               status: 'Tunda',
+              doseIU: postponedDose,
               notes: notes || `Ditunda tgl ${dateNumber} (Akhir bulan — alokasi dialihkan ke bulan berikutnya)`,
             };
             setToastNotification({
@@ -1133,7 +1163,14 @@ export default function App() {
           }
         } else if (newStatus === 'Diberikan') {
           const nowStr = new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
-          const resolvedDose = doseIU !== undefined ? doseIU : (currentRecords[dateNumber]?.doseIU ?? 2000);
+          const activeModeForGive = monthScheduleModes[selectedMonth];
+          const recoForGive = getEffectivePatientRecommendation(patient, selectedMonth, activeModeForGive);
+          const defaultGiveDose =
+            patient.hdFrequency === '1 kali / 2 minggu' && recoForGive.category === 'EPO_4X_2000'
+              ? 4000
+              : 2000;
+          const resolvedDose =
+            doseIU !== undefined ? doseIU : (currentRecords[dateNumber]?.doseIU ?? defaultGiveDose);
           currentRecords[dateNumber] = {
             ...(currentRecords[dateNumber] || {}),
             status: 'Diberikan',
@@ -1144,7 +1181,7 @@ export default function App() {
           };
           setToastNotification({
             type: 'success',
-            message: `EPO Diberikan (✅) ${resolvedDose} IU pada tanggal ${dateNumber}.`,
+            message: `EPO Diberikan (✅) ${resolvedDose} IU (${resolvedDose === 4000 ? '2 vial' : '1 vial'}) pada tanggal ${dateNumber}.`,
           });
         } else if (newStatus === 'Batal') {
           currentRecords[dateNumber] = {
@@ -1450,21 +1487,29 @@ export default function App() {
         const monthInfo = getMonthDaysInfo(selectedMonth);
         const sessions = getPatientMonthHDSessions(patient, monthInfo);
 
-        // 2. Cek dosis EPO yang sudah pernah berstatus 'Diberikan' (✅) sebelum tanggal update
+        // 2. Cek dosis EPO yang sudah pernah berstatus 'Diberikan' (✅) sebelum tanggal update (kecualikan sel non-EPO)
+        const isGivenEpoRecord = (r?: { status?: string; customCellText?: string; doseIU?: number }) => {
+          if (!r || r.status !== 'Diberikan') return false;
+          const code = (r.customCellText || '').trim();
+          if (isNonEpoCellText(code)) return false;
+          if (r.doseIU === 0 && code !== '✅' && code !== '2000' && code !== '4000') return false;
+          return true;
+        };
+        const recordVials = (r: { customCellText?: string; doseIU?: number }) =>
+          r.doseIU === 4000 || (r.customCellText || '').trim() === '4000' ? 2 : 1;
+
         const alreadyGivenDoses = Object.entries(currentDailyRecords).filter(([dStr, r]) => {
           const dNum = parseInt(dStr, 10);
-          return r.status === 'Diberikan' && (!dateNumber || dNum < dateNumber);
+          return isGivenEpoRecord(r) && (!dateNumber || dNum < dateNumber);
         });
-        const givenVialsBefore = alreadyGivenDoses.reduce(
-          (sum, [, r]) => sum + (r.doseIU === 4000 ? 2 : 1),
-          0
-        );
+        const givenVialsBefore = alreadyGivenDoses.reduce((sum, [, r]) => sum + recordVials(r), 0);
         const totalGivenVialsInMonth = Object.values(currentDailyRecords).reduce(
-          (sum, r) => sum + (r.status === 'Diberikan' ? (r.doseIU === 4000 ? 2 : 1) : 0),
+          (sum, r) => sum + (isGivenEpoRecord(r) ? recordVials(r) : 0),
           0
         );
         const hasGivenBefore = givenVialsBefore > 0;
-        const maxEpo4xQuota = patient.hdFrequency === '1 kali / 2 minggu' ? 2 : 4;
+        const isBiweekly = patient.hdFrequency === '1 kali / 2 minggu';
+        const maxEpo4xQuota = 4;
 
         // 3. Tentukan isi sel pada tanggal spesifik yang diupdate (dateNumber)
         let cellText = '2000';
@@ -1494,14 +1539,19 @@ export default function App() {
             dateNote = notes || `Update Hb ${validHb} g/dL (Protokol 4: Terjadwal EPO 1x 2000 IU Maintenance)`;
           }
         } else if (reco.category === 'EPO_4X_2000') {
-          if (totalGivenVialsInMonth >= maxEpo4xQuota) {
+          const remainingVials = Math.max(0, maxEpo4xQuota - totalGivenVialsInMonth);
+          if (remainingVials <= 0) {
             cellText = 'HD';
             dose = 0;
-            dateNote = notes || `Update Hb ${validHb} g/dL (Target ${maxEpo4xQuota}x 2000 IU bulan ini telah terpenuhi)`;
+            dateNote = notes || `Update Hb ${validHb} g/dL (Target ${maxEpo4xQuota} vial EPO bulan ini telah terpenuhi)`;
+          } else if (isBiweekly && remainingVials >= 2) {
+            cellText = '4000';
+            dose = 4000;
+            dateNote = notes || `Update Hb ${validHb} g/dL (Protokol 3: Terjadwal EPO 4000 IU / 2 vial — HD 1x/2 Minggu)`;
           } else {
             cellText = '2000';
             dose = 2000;
-            dateNote = notes || `Update Hb ${validHb} g/dL (Protokol 3: Terjadwal EPO 2000 IU Dosis Penuh)`;
+            dateNote = notes || `Update Hb ${validHb} g/dL (Protokol 3: Terjadwal EPO 2000 IU / 1 vial)`;
           }
         } else if (reco.category === 'MENUNGGU_HASIL_LAB') {
           cellText = 'Cek';
@@ -1525,9 +1575,15 @@ export default function App() {
           // mengikuti protokol klinis dari nilai Hb yang baru saja diinputkan & batas kuota bulanan!
           const futureHDSessions = sessions.filter((s) => s.dateNumber > dateNumber);
           let epoAllocatedForMaintenance = (cellText === '2000') || hasGivenBefore;
-          let epo4xAllocatedCount =
-            totalGivenVialsInMonth +
-            (existingAtDate?.status !== 'Diberikan' && cellText === '2000' ? 1 : 0);
+          const addedVialsAtDate =
+            existingAtDate?.status !== 'Diberikan'
+              ? cellText === '4000'
+                ? 2
+                : cellText === '2000'
+                ? 1
+                : 0
+              : 0;
+          let epo4xAllocatedCount = totalGivenVialsInMonth + addedVialsAtDate;
 
           futureHDSessions.forEach((fut) => {
             const d = fut.dateNumber;
@@ -1594,20 +1650,29 @@ export default function App() {
                 };
               }
             } else if (reco.category === 'EPO_4X_2000') {
-              // Dosis Penuh: dibatasi maksimal maxEpo4xQuota (4x/bulan atau 2x/bulan untuk 1x/2 minggu)
-              const canSchedule = epo4xAllocatedCount < maxEpo4xQuota;
-              if (patient.hdFrequency === '1 kali / 2 minggu' || patient.hdFrequency === '1 kali dalam satu minggu') {
-                if (canSchedule) {
-                  epo4xAllocatedCount++;
+              // Dosis Penuh: maksimal 4 vial / bulan (2x 4000 IU untuk 1x/2 minggu, 4x 2000 IU untuk 1x & 2x/minggu)
+              const remainingForFut = maxEpo4xQuota - epo4xAllocatedCount;
+              const canSchedule = remainingForFut > 0;
+              if (isBiweekly) {
+                if (remainingForFut >= 2) {
+                  epo4xAllocatedCount += 2;
+                  currentDailyRecords[d] = {
+                    ...(existingFut || {}),
+                    status: 'Belum',
+                    customCellText: '4000',
+                    doseIU: 4000,
+                    notes: `Terjadwal EPO 4000 IU / 2 vial (HD 1x/2 Minggu)`,
+                    ...(resTo ? { rescheduledToDate: resTo } : {}),
+                    ...(resFrom ? { rescheduledFromDate: resFrom } : {}),
+                  };
+                } else if (remainingForFut === 1) {
+                  epo4xAllocatedCount += 1;
                   currentDailyRecords[d] = {
                     ...(existingFut || {}),
                     status: 'Belum',
                     customCellText: '2000',
                     doseIU: 2000,
-                    notes:
-                      patient.hdFrequency === '1 kali / 2 minggu'
-                        ? `Terjadwal EPO 2000 IU (HD 1x/2 Minggu)`
-                        : `Terjadwal EPO 2000 IU (HD 1x/Minggu)`,
+                    notes: `Terjadwal EPO 2000 IU / 1 vial (Sisa kuota HD 1x/2 Minggu)`,
                     ...(resTo ? { rescheduledToDate: resTo } : {}),
                     ...(resFrom ? { rescheduledFromDate: resFrom } : {}),
                   };
@@ -1617,7 +1682,30 @@ export default function App() {
                     status: 'Belum',
                     customCellText: 'HD',
                     doseIU: 0,
-                    notes: `Sesi Rutin HD (Kuota ${maxEpo4xQuota}x 2000 IU bulan ini telah terpenuhi/terjadwal)`,
+                    notes: `Sesi Rutin HD (Kuota ${maxEpo4xQuota} vial bulan ini telah terpenuhi/terjadwal)`,
+                    ...(resTo ? { rescheduledToDate: resTo } : {}),
+                    ...(resFrom ? { rescheduledFromDate: resFrom } : {}),
+                  };
+                }
+              } else if (patient.hdFrequency === '1 kali dalam satu minggu') {
+                if (canSchedule) {
+                  epo4xAllocatedCount++;
+                  currentDailyRecords[d] = {
+                    ...(existingFut || {}),
+                    status: 'Belum',
+                    customCellText: '2000',
+                    doseIU: 2000,
+                    notes: `Terjadwal EPO 2000 IU (HD 1x/Minggu)`,
+                    ...(resTo ? { rescheduledToDate: resTo } : {}),
+                    ...(resFrom ? { rescheduledFromDate: resFrom } : {}),
+                  };
+                } else {
+                  currentDailyRecords[d] = {
+                    ...(existingFut || {}),
+                    status: 'Belum',
+                    customCellText: 'HD',
+                    doseIU: 0,
+                    notes: `Sesi Rutin HD (Kuota ${maxEpo4xQuota} vial bulan ini telah terpenuhi/terjadwal)`,
                     ...(resTo ? { rescheduledToDate: resTo } : {}),
                     ...(resFrom ? { rescheduledFromDate: resFrom } : {}),
                   };
@@ -1687,8 +1775,14 @@ export default function App() {
         // Pertahankan prevHbValue sebagai nilai HB bulan kalender sebelumnya (riwayat evaluasi tengah bulan tersimpan di dailyRecords)
         const prevHb = typeof patient.prevHbValue === 'number' && patient.prevHbValue > 0 ? patient.prevHbValue : 0;
 
-        const computedOverallStatus: 'Menunggu' | 'Berjalan' | 'Selesai' | 'Perlu Perhatian' = 
-          validHb === 0 ? 'Menunggu' : reco.category === 'TRANSFUSI_2_RAWAT_INAP' ? 'Perlu Perhatian' : 'Berjalan';
+        const computedOverallStatus: 'Menunggu' | 'Berjalan' | 'Selesai' | 'Perlu Perhatian' =
+          validHb === 0
+            ? 'Menunggu'
+            : reco.category === 'TRANSFUSI_2_RAWAT_INAP'
+            ? 'Perlu Perhatian'
+            : totalGivenVialsInMonth >= reco.totalEpoVials && reco.totalEpoVials > 0
+            ? 'Selesai'
+            : 'Berjalan';
 
         // 6. Sinkronisasi labSchedule agar selalu konsisten dengan nilai Hb baru
         const updatedLabSchedule = {

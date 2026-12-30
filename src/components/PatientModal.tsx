@@ -611,7 +611,7 @@ export const PatientModal: React.FC<PatientModalProps> = ({
                   </div>
                   <div className="text-[10px] text-purple-800 dark:text-purple-300 leading-tight space-y-0.5">
                     <p>• Sesi HD dihitung otomatis kelipatan 14 hari (2 minggu sekali) pada hari <strong>{singleDay}</strong>.</p>
-                    <p>• Alokasi EPO otomatis <strong>2x 2000 IU</strong> (total 4.000 IU / 2 vial, 1 ampul pada setiap sesi HD).</p>
+                    <p>• Alokasi EPO Protokol 3 otomatis <strong>2x 4000 IU</strong> (total 8.000 IU / 4 vial, 2 vial pada Sesi 1 &amp; Sesi 2).</p>
                   </div>
                 </div>
               ) : hdFrequency === '1 kali dalam satu minggu' ? (

@@ -95,7 +95,7 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
       id: 'proto-3',
       order: 3,
       title: '3. Protokol Klinis HB 7.0 – 8.9 g/dL',
-      subtitle: 'Terapi EPO 4x 2000 IU / 2x 2000 IU (Dosis Penuh)',
+      subtitle: 'Terapi EPO 4x 2000 IU / 2x 4000 IU (4 Vial — Dosis Penuh)',
       headerClass: 'bg-blue-100 dark:bg-blue-950/70 text-blue-950 dark:text-blue-100 border-blue-300 dark:border-blue-800',
       badgeClass: 'bg-blue-200 dark:bg-blue-900 text-blue-950 dark:text-blue-100 border border-blue-400',
       printClass: 'protocol-3',
@@ -383,7 +383,11 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
                               <div>{p.scheduleDay}</div>
                               {p.hdFrequency && (
                                 <span className="text-[9px] text-slate-500 font-medium">
-                                  {p.hdFrequency.includes('1 kali') ? '1x/mgg' : '2x/mgg'}
+                                  {p.hdFrequency === '1 kali / 2 minggu'
+                                    ? '1x/2 mgg'
+                                    : p.hdFrequency.includes('1 kali')
+                                    ? '1x/mgg'
+                                    : '2x/mgg'}
                                 </span>
                               )}
                             </td>
@@ -406,12 +410,15 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
                                 );
                               }
                               if (st === 'Diberikan') {
+                                const wkDose = p.weeks?.[wkKey]?.doseIU;
+                                const wkTitle =
+                                  wkDose === 4000 ? 'Diberikan (4000 IU / 2 vial)' : 'Diberikan';
                                 return (
                                   <td
                                     key={wkKey}
                                     className="border border-slate-300 dark:border-slate-700 p-1 text-center font-bold text-emerald-700 dark:text-emerald-400 text-xs leading-none"
-                                    title="Diberikan"
-                                    aria-label="Diberikan"
+                                    title={wkTitle}
+                                    aria-label={wkTitle}
                                   >
                                     ✓
                                   </td>

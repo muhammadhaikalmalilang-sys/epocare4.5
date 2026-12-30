@@ -136,7 +136,7 @@ export const ClinicalCalculatorModal: React.FC<ClinicalCalculatorModalProps> = (
             </div>
             {hdFrequency === '1 kali / 2 minggu' && (
               <p className="text-[10px] text-purple-700 dark:text-purple-300 font-semibold bg-purple-50 dark:bg-purple-950/40 p-1.5 rounded border border-purple-200 dark:border-purple-800 mt-1">
-                ℹ️ Pasien HD 1x/2 minggu (Hb 7.0–8.9): Pemberian EPO dimulai dari SESI AWAL HD (Sesi 1: 2000 IU) dan Sesi 2: 2000 IU (total kuota 2 ampul / 4.000 IU/bulan).
+                ℹ️ Pasien HD 1x/2 minggu (Hb 7.0–8.9): Pemberian EPO dimulai dari SESI AWAL HD (Sesi 1: 4000 IU / 2 vial) dan Sesi 2: 4000 IU / 2 vial (total kuota 4 vial / 8.000 IU/bulan).
               </p>
             )}
             {hdFrequency === '1 kali dalam satu minggu' && (
@@ -154,7 +154,7 @@ export const ClinicalCalculatorModal: React.FC<ClinicalCalculatorModalProps> = (
               { label: '5.2 (Ranap)', val: '5.2' },
               { label: '6.4 (1 Bag)', val: '6.4' },
               { 
-                label: hdFrequency === '1 kali / 2 minggu' ? '7.8 (2x EPO)' : '7.8 (4x EPO)', 
+                label: hdFrequency === '1 kali / 2 minggu' ? '7.8 (4 Vial)' : '7.8 (4x EPO)', 
                 val: '7.8' 
               },
               { label: '10.5 (1x EPO)', val: '10.5' },

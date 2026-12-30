@@ -94,7 +94,7 @@ export const WorkflowGuideModal: React.FC<WorkflowGuideModalProps> = ({
       points: [
         '≤ 5.9 g/dL: Transfusi 2 Bag PRC + Rawat Inap (Tanpa EPO)',
         '6.0 – 6.9 g/dL: Transfusi 1 Bag PRC Rawat Jalan',
-        '7.0 – 8.9 g/dL: Terapi EPO 4x/bulan (2000 IU/minggu, mulai pertemuan HD kedua). Khusus pasien HD 1x/2 minggu: Sesi 1 Cek Lab Hb, Sesi 2 terjadwal otomatis 2x 2000 IU (kuota tepat 2 ampul / 4.000 IU/bulan).',
+        '7.0 – 8.9 g/dL: Terapi EPO 4 vial/bulan (4x 2000 IU mulai pertemuan HD kedua untuk 2x/mgg, mulai Sesi 1 untuk 1x/mgg). Khusus pasien HD 1x/2 minggu: mulai Sesi 1 terjadwal otomatis 2x 4000 IU (2 vial/sesi, kuota tepat 4 vial / 8.000 IU/bulan).',
         '9.0 – 12.0 g/dL: Terapi EPO 1x/bulan (2000 IU/bulan, dijadwalkan pada pertemuan HD kedua).',
         '> 12.0 g/dL: Evaluasi Klinis / Hold EPO (Tanpa EPO).',
         'Sesuai protokol klinis hemodialisa, pemberian EPO otomatis dialokasikan mulai pertemuan HD kedua di bulan berjalan (pertemuan pertama fokus pada evaluasi lab Cek Hb).'

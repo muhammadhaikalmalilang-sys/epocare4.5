@@ -433,13 +433,15 @@ export const CellQuickMenuPopover: React.FC<CellQuickMenuPopoverProps> = ({
                           : `Ditunda di Hari Kedua, dialihkan ke sesi HD berikutnya tgl ${destDate || '-'}`;
 
                         if (onUpdateDateAction) {
+                          const postponeDose = data.info.cellCode === '4000' ? 4000 : data.info.doseIU;
                           onUpdateDateAction(
                             data.patient.id,
                             data.dateNumber,
                             'Tunda',
                             DEFAULT_NURSE_NAME,
                             destDate ? defaultNote : 'Ditunda',
-                            '❌'
+                            '❌',
+                            postponeDose
                           );
                         } else {
                           const weekNum = getHDSessionWeek(
